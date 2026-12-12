@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
-/// Statistik dari output official z0-miner.
-/// Counter shares/blocks dari miner bersifat KUMULATIF: simpan nilai terakhir,
-/// jangan dijumlahkan per baris status.
+/// Statistics from the official z0-miner output.
+/// Shares/blocks counters from the miner are CUMULATIVE: store the last value,
+/// do not accumulate per status line.
 #[derive(Debug, Default, Clone)]
 pub struct MinerStats {
     pub hashrate: Option<String>,
@@ -60,7 +60,7 @@ impl MinerStats {
         self.last_line = line.to_string();
         let lower = line.to_lowercase();
 
-        // --- Baris status periodik official ---
+        // --- Periodic official status line ---
         // "288.19 KH/s (avg 259.48 KH/s, up 4463s) | shares sent 602 ok 602 bad 0 | quantus blocks 0 | z0 blocks 0"
         if let Some(hr) = parse_first_hashrate(line) {
             self.hashrate = Some(hr);
@@ -92,7 +92,7 @@ impl MinerStats {
             self.z0_blocks = z;
         }
 
-        // --- Baris registrasi: network ..., pool ..., lane ..., worker ..., payout address ... ---
+        // --- Registration line: network ..., pool ..., lane ..., worker ..., payout address ... ---
         if lower.contains("payout address") {
             if let Some(rest) = line.split("payout address").nth(1) {
                 if let Some(tok) = rest.split_whitespace().find(|t| t.starts_with("z01")) {
@@ -164,10 +164,10 @@ impl MinerStats {
             }
         }
         if lower.contains("cuda not usable") || lower.contains("vulkan") && lower.contains("not") {
-            // engine fallback tetap dicatat lewat baris engine berikutnya; jangan klaim GPU palsu
+            // engine fallback is still recorded via the next engine line; don't claim a fake GPU
         }
 
-        // Fallback event shares non-kumulatif (hanya jika format kumulatif belum pernah terlihat)
+        // Fallback non-cumulative share events (only if the cumulative format has never been seen)
         if self.shares_sent == 0 && self.shares_accepted == 0 && self.shares_rejected == 0 {
             if lower.contains("accepted")
                 && !lower.contains("not accepted")
@@ -308,7 +308,7 @@ impl MinerStats {
                 p.in_flight.as_deref().unwrap_or("-"),
                 p.paid.as_deref().unwrap_or("-")
             )),
-            None => s.push_str("  (belum tersedia)\n"),
+            None => s.push_str("  (not yet available)\n"),
         }
         s.push_str(&format!(
             "\nSYSTEM\n  Miner PID: {}\n  Watchdog: {}\n  Restart Count: {}\n",

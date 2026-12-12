@@ -12,7 +12,7 @@ use tracing::{error, info, warn};
 // use crate::display::{DisplayEvent, MinerStats}; // used in run_miner caller
 use crate::logger::Logger;
 
-/// Pesan dari loop miner ke UI
+/// Messages from the miner loop to the UI
 #[derive(Debug)]
 pub enum MinerEvent {
     Line(String),
@@ -20,9 +20,9 @@ pub enum MinerEvent {
     Stopped,
 }
 
-/// Jalankan miner sebagai child process dengan:
-/// - Auto-restart dengan exponential backoff
-/// - Watchdog: restart kalau tidak ada output N menit
+/// Run the miner as a child process with:
+/// - Auto-restart with exponential backoff
+/// - Watchdog: restart if no output for N minutes
 /// - Graceful shutdown via `shutdown` flag
 pub async fn run_miner(
     cfg: &Config,
@@ -45,14 +45,14 @@ pub async fn run_miner(
 
         attempt += 1;
         let started = Instant::now();
-        info!("Menjalankan miner (percobaan #{})", attempt);
+        info!("Starting miner (attempt #{})", attempt);
 
         let result = run_once(cfg, shutdown.clone(), event_tx.clone(), logger.clone()).await;
         let runtime = started.elapsed();
         let stable = runtime.as_secs() >= cfg.restart.stable_runtime_seconds;
         if stable {
             info!(
-                "Miner berjalan stabil {:.0}s — backoff direset.",
+                "Miner ran stably for {:.0}s — backoff reset.",
                 runtime.as_secs_f64()
             );
             backoff_secs = cfg.restart.initial_backoff_seconds.max(1);
@@ -62,7 +62,7 @@ pub async fn run_miner(
         }
         if !stable && consecutive_failures >= cfg.restart.max_consecutive_failures.max(1) {
             error!(
-                "Circuit breaker: {} kegagalan berturut-turut tanpa runtime stabil — berhenti.",
+                "Circuit breaker: {} consecutive failures without stable runtime — stopping.",
                 consecutive_failures
             );
             let _ = logger
@@ -75,25 +75,25 @@ pub async fn run_miner(
         }
 
         if shutdown.load(Ordering::Relaxed) {
-            info!("Shutdown diminta, berhenti.");
+            info!("Shutdown requested, stopping.");
             break;
         }
 
         match result {
             Ok(()) => {
-                info!("Miner berhenti dengan bersih.");
-                // Miner keluar normal (misalnya karena sinyal) — restart
+                info!("Miner stopped cleanly.");
+                // Miner exited normally (e.g. due to signal) — restart
             }
             Err(e) => {
-                error!("Miner keluar dengan error: {}", e);
+                error!("Miner exited with error: {}", e);
             }
         }
 
-        // Backoff eksponensial
+        // Exponential backoff
         restart_count += 1;
         let delay = backoff_secs.min(cfg.max_backoff());
         warn!(
-            "Restart #{} dalam {} detik... (percobaan #{}, runtime {:.0}s, stabil={})",
+            "Restart #{} in {} seconds... (attempt #{}, runtime {:.0}s, stable={})",
             restart_count,
             delay,
             attempt,
@@ -108,7 +108,7 @@ pub async fn run_miner(
             })
             .await;
 
-        // Tunggu dengan pemeriksaan shutdown setiap detik
+        // Wait with shutdown check every second
         for _ in 0..delay {
             if shutdown.load(Ordering::Relaxed) {
                 let _ = event_tx.send(MinerEvent::Stopped).await;
@@ -124,7 +124,7 @@ pub async fn run_miner(
     Ok(())
 }
 
-/// Jalankan satu instance miner, kembalikan saat berhenti.
+/// Run a single miner instance, return when it stops.
 async fn run_once(
     cfg: &Config,
     shutdown: Arc<AtomicBool>,
@@ -133,27 +133,27 @@ async fn run_once(
 ) -> Result<()> {
     let mut cmd = build_command(cfg)?;
 
-    // Ambil stdout dan stderr
+    // Capture stdout and stderr
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
 
-    let mut child: Child = cmd.spawn().context("Gagal menjalankan z0-miner")?;
+    let mut child: Child = cmd.spawn().context("Failed to start z0-miner")?;
     let pid = child.id().unwrap_or(0);
-    info!("z0-miner berjalan (PID {})", pid);
+    info!("z0-miner running (PID {})", pid);
 
     let stdout = child
         .stdout
         .take()
-        .context("Tidak bisa mengambil stdout miner")?;
+        .context("Could not capture miner stdout")?;
     let stderr = child
         .stderr
         .take()
-        .context("Tidak bisa mengambil stderr miner")?;
+        .context("Could not capture miner stderr")?;
 
     let watchdog_duration = Duration::from_secs(cfg.watchdog_timeout_secs());
     let last_output = Arc::new(tokio::sync::Mutex::new(Instant::now()));
 
-    // Task baca stdout
+    // stdout reader task
     let tx1 = event_tx.clone();
     let log1 = logger.clone();
     let last1 = last_output.clone();
@@ -166,7 +166,7 @@ async fn run_once(
         }
     });
 
-    // Task baca stderr
+    // stderr reader task
     let tx2 = event_tx.clone();
     let log2 = logger.clone();
     let last2 = last_output.clone();
@@ -179,36 +179,36 @@ async fn run_once(
         }
     });
 
-    // Loop pemantau: cek shutdown + watchdog
+    // Monitor loop: check shutdown + watchdog
     loop {
         sleep(Duration::from_secs(5)).await;
 
-        // Cek apakah shutdown diminta
+        // Check whether shutdown was requested
         if shutdown.load(Ordering::Relaxed) {
-            warn!("Shutdown: menghentikan miner PID {}", pid);
+            warn!("Shutdown: stopping miner PID {}", pid);
             kill_child(&mut child).await;
             break;
         }
 
-        // Watchdog hanya bila TIDAK ada output sama sekali > timeout DAN watchdog aktif.
-        // Tidak memicu restart hanya karena belum ada accepted share.
+        // Watchdog fires only when there is NO output at all > timeout AND watchdog is enabled.
+        // Does not trigger a restart just because no accepted share has arrived yet.
         let elapsed = last_output.lock().await.elapsed();
         if cfg.watchdog.enabled && elapsed > watchdog_duration {
             warn!(
-                "Watchdog: tidak ada output selama {:.0} menit — restart miner.",
+                "Watchdog: no output for {:.0} minutes — restarting miner.",
                 elapsed.as_secs_f64() / 60.0
             );
             kill_child(&mut child).await;
             break;
         }
 
-        // Cek apakah proses sudah berhenti sendiri
+        // Check whether the process has already stopped on its own
         match child.try_wait() {
             Ok(Some(status)) => {
-                info!("Miner berhenti dengan status: {}", status);
+                info!("Miner stopped with status: {}", status);
                 break;
             }
-            Ok(None) => {} // masih berjalan
+            Ok(None) => {} // still running
             Err(e) => {
                 error!("try_wait error: {}", e);
                 break;
@@ -216,28 +216,28 @@ async fn run_once(
         }
     }
 
-    // Tunggu reader tasks selesai (timeout 2 detik)
+    // Wait for reader tasks to finish (2-second timeout)
     let _ = timeout(Duration::from_secs(2), stdout_task).await;
     let _ = timeout(Duration::from_secs(2), stderr_task).await;
 
     Ok(())
 }
 
-/// Bangun Command dengan flag yang terverifikasi.
+/// Build a Command with verified flags.
 fn build_command(cfg: &Config) -> Result<Command> {
     if !std::path::Path::new(MINER_BIN).exists() {
         bail!(
-            "Biner miner tidak ditemukan: {}. Jalankan 'cargo run --release' untuk setup.",
+            "Miner binary not found: {}. Run 'cargo run --release' to set up.",
             MINER_BIN
         );
     }
 
     let mut cmd = Command::new(MINER_BIN);
 
-    // --address (wajib)
+    // --address (required)
     cmd.arg("--address").arg(&cfg.address);
 
-    // --rig (opsional tapi kita selalu set)
+    // --rig (optional but always set)
     cmd.arg("--rig").arg(&cfg.rig);
 
     // --engine
@@ -260,34 +260,34 @@ fn build_command(cfg: &Config) -> Result<Command> {
         cmd.arg("--gpu-throttle-ms").arg(ms.to_string());
     }
 
-    // Jangan log payout address penuh.
-    info!("Menjalankan z0-miner engine={} rig={}", cfg.engine, cfg.rig);
+    // Do not log full payout address.
+    info!("Starting z0-miner engine={} rig={}", cfg.engine, cfg.rig);
     Ok(cmd)
 }
 
-/// Hentikan child process (SIGTERM lalu SIGKILL setelah 5 detik).
+/// Stop the child process (SIGTERM then SIGKILL after 5 seconds).
 async fn kill_child(child: &mut Child) {
-    // Coba kill graceful
+    // Try graceful kill
     if let Err(e) = child.kill().await {
-        warn!("Gagal kill miner: {}", e);
+        warn!("Failed to kill miner: {}", e);
     }
-    // Tunggu proses benar-benar berhenti
+    // Wait for the process to fully stop
     let _ = timeout(Duration::from_secs(5), child.wait()).await;
 }
 
-/// Jalankan `z0-miner devices` dan tampilkan outputnya.
+/// Run `z0-miner devices` and display its output.
 pub async fn list_devices() -> Result<()> {
     if !std::path::Path::new(MINER_BIN).exists() {
-        bail!("Biner miner tidak ada. Jalankan setup terlebih dahulu.");
+        bail!("Miner binary not found. Run setup first.");
     }
 
-    println!("Menjalankan: {} devices\n", MINER_BIN);
+    println!("Running: {} devices\n", MINER_BIN);
 
     let output = tokio::process::Command::new(MINER_BIN)
         .arg("devices")
         .output()
         .await
-        .context("Gagal menjalankan z0-miner devices")?;
+        .context("Failed to run z0-miner devices")?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -300,25 +300,25 @@ pub async fn list_devices() -> Result<()> {
     }
 
     if !output.status.success() {
-        bail!("z0-miner devices keluar dengan kode {}", output.status);
+        bail!("z0-miner devices exited with code {}", output.status);
     }
 
-    // Periksa apakah ada peringatan "no devices"
+    // Check whether there is a "no devices" warning
     let combined = format!("{}{}", stdout, stderr).to_lowercase();
     if combined.contains("no device")
         || combined.contains("not found")
         || combined.contains("0 device")
     {
-        warn!("⚠  Tidak ada GPU terdeteksi. Mining akan berjalan di CPU.");
+        warn!("⚠  No GPU detected. Mining will run on CPU.");
     }
 
     Ok(())
 }
 
-/// Jalankan `z0-miner benchmark`.
+/// Run `z0-miner benchmark`.
 pub async fn benchmark(engine: Option<&str>, duration: Option<u32>, json: bool) -> Result<()> {
     if !std::path::Path::new(MINER_BIN).exists() {
-        bail!("Biner miner tidak ada. Jalankan setup terlebih dahulu.");
+        bail!("Miner binary not found. Run setup first.");
     }
 
     let mut cmd = tokio::process::Command::new(MINER_BIN);
@@ -334,15 +334,15 @@ pub async fn benchmark(engine: Option<&str>, duration: Option<u32>, json: bool) 
         cmd.arg("--json");
     }
 
-    println!("Menjalankan benchmark...\n");
+    println!("Running benchmark...\n");
 
     let status = cmd
         .status()
         .await
-        .context("Gagal menjalankan z0-miner benchmark")?;
+        .context("Failed to run z0-miner benchmark")?;
 
     if !status.success() {
-        bail!("benchmark keluar dengan kode {}", status);
+        bail!("benchmark exited with code {}", status);
     }
     Ok(())
 }
@@ -372,10 +372,10 @@ mod tests {
     #[test]
     fn build_command_cpu() {
         let cfg = test_config();
-        // build_command tidak panggil executable, hanya bangun Command
-        // Kalau biner tidak ada, return Err — kita test tanpa biner
-        // Pastikan tidak panic
-        let _ = build_command(&cfg); // Ok atau Err karena biner tidak ada, keduanya valid di test
+        // build_command does not call the executable, it only builds the Command
+        // If the binary is not present, it returns Err — we test without the binary
+        // Ensure no panic
+        let _ = build_command(&cfg); // Ok or Err because binary is absent, both valid in test
     }
 
     #[test]

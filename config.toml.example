@@ -1,9 +1,9 @@
-# Z0-MINE configuration — salin ke config.toml lalu isi address Anda.
+# Z0-MINE configuration — copy to config.toml and fill in your address.
 address = "z01...ganti-dengan-alamat-payout-z0"
 rig = "DANIXYZ"
 engine = "auto" # auto | cuda | wgpu | cpu
 
-# Opsional (hanya diteruskan bila didukung CLI official miner):
+# Optional (only forwarded if supported by the official CLI miner):
 # devices = "0"
 # cpu_workers = 4
 # gpu_throttle_ms = 50

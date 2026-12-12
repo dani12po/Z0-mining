@@ -22,64 +22,64 @@ use crate::miner::MinerEvent;
 #[command(
     name = "z0-mine",
     version = "0.2.0",
-    about = "Manager mining Z0 QPoW via pool resmi z0-Network",
+    about = "Z0 QPoW mining manager via the official z0-Network pool",
     long_about = None
 )]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
 
-    /// Path ke file config (default: config.toml)
+    /// Path to the config file (default: config.toml)
     #[arg(long, default_value = "config.toml", global = true)]
     config: String,
 }
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Tampilkan daftar GPU/CPU yang tersedia
+    /// List available GPU/CPU devices
     Devices,
 
-    /// Jalankan benchmark tanpa pool
+    /// Run a benchmark without a pool
     Benchmark {
         /// Engine: auto, cuda, wgpu, cpu
         #[arg(long)]
         engine: Option<String>,
-        /// Durasi benchmark dalam detik
+        /// Benchmark duration in seconds
         #[arg(long, default_value_t = 30)]
         duration: u32,
-        /// Output JSON
+        /// JSON output
         #[arg(long)]
         json: bool,
     },
 
-    /// Tampilkan status mining (dari log lokal + Pool API)
+    /// Show mining status (from local log + Pool API)
     Status {
-        /// Output JSON
+        /// JSON output
         #[arg(long)]
         json: bool,
     },
 
-    /// Update z0-miner ke versi terbaru
+    /// Update z0-miner to the latest version
     Update,
 
-    /// Edit atau tampilkan config
+    /// Edit or display config
     Config {
-        /// Tampilkan config saat ini
+        /// Show the current config
         #[arg(long)]
         show: bool,
-        /// Set alamat payout
+        /// Set the payout address
         #[arg(long)]
         address: Option<String>,
-        /// Set nama rig
+        /// Set the rig name
         #[arg(long)]
         rig: Option<String>,
-        /// Set engine: auto, cuda, wgpu, cpu
+        /// Set the engine: auto, cuda, wgpu, cpu
         #[arg(long)]
         engine: Option<String>,
-        /// Set jumlah thread CPU
+        /// Set the number of CPU threads
         #[arg(long)]
         cpu_workers: Option<u32>,
-        /// Set nomor GPU, contoh: 0,1
+        /// Set GPU numbers, e.g. 0,1
         #[arg(long)]
         devices: Option<String>,
     },
@@ -87,7 +87,7 @@ enum Commands {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Setup logging ke stderr (level dari env RUST_LOG, default info)
+    // Set up logging to stderr (level from env RUST_LOG, default info)
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_env("RUST_LOG").unwrap_or_else(|_| EnvFilter::new("info")),
@@ -149,7 +149,7 @@ async fn main() -> Result<()> {
             .await?;
         }
 
-        // ── default: mulai mining ───────────────────────────────
+        // ── default: start mining ───────────────────────────────
         None => {
             run_mining(&cli.config).await?;
         }
@@ -158,38 +158,38 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-/// Pastikan miner binary tersedia, unduh jika belum.
+/// Ensure the miner binary is available, downloading it if necessary.
 async fn setup_miner_if_needed() -> Result<()> {
     let client = build_http_client()?;
     setup::ensure_miner(&client).await?;
     Ok(())
 }
 
-/// Loop mining utama.
+/// Main mining loop.
 async fn run_mining(config_path: &str) -> Result<()> {
-    // 1. Muat atau buat config
+    // 1. Load or create config
     let cfg = config::load_or_create(config_path)?;
     println!(
-        "Alamat payout : {}",
+        "Payout address : {}",
         &cfg.address[..cfg.address.len().min(20)]
     );
-    println!("Rig           : {}", cfg.rig);
-    println!("Engine        : {}", cfg.engine);
+    println!("Rig            : {}", cfg.rig);
+    println!("Engine         : {}", cfg.engine);
     println!();
 
-    // 2. Setup miner binary
+    // 2. Set up miner binary
     let client = build_http_client()?;
     setup::ensure_miner(&client).await?;
 
-    // 3. Cek devices
-    println!("Memeriksa perangkat...");
+    // 3. Check devices
+    println!("Checking devices...");
     if let Err(e) = miner::list_devices().await {
-        println!("⚠  Peringatan: z0-miner devices gagal: {}", e);
-        println!("   Mining mungkin tetap berjalan di CPU.");
+        println!("⚠  Warning: z0-miner devices failed: {}", e);
+        println!("   Mining may still run on CPU.");
     }
     println!();
 
-    // 4. Cek koneksi pool
+    // 4. Check pool connection
     setup::check_pool_connection().await?;
 
     // 5. Init logger
@@ -204,23 +204,23 @@ async fn run_mining(config_path: &str) -> Result<()> {
     });
     logger.init().await?;
     if !cfg.logging.enabled {
-        println!("⚠ Logging dinonaktifkan di config; miner output tetap ke terminal.");
+        println!("⚠ Logging disabled in config; miner output still goes to terminal.");
     }
 
-    // 6. Setup graceful shutdown
+    // 6. Set up graceful shutdown
     let shutdown = Arc::new(AtomicBool::new(false));
     let shutdown_clone = shutdown.clone();
 
     ctrlc::set_handler(move || {
-        println!("\nCtrl+C diterima. Menghentikan miner...");
+        println!("\nCtrl+C received. Stopping miner...");
         shutdown_clone.store(true, Ordering::Relaxed);
     })
-    .context("Gagal memasang handler Ctrl+C")?;
+    .context("Failed to install Ctrl+C handler")?;
 
-    // 7. Instance lock (cegah duplicate manager/miner)
+    // 7. Instance lock (prevent duplicate manager/miner)
     let _instance_lock = status::InstanceLock::acquire("z0-mine.lock")?;
 
-    // 8. Jalankan loop miner
+    // 8. Start the miner loop
     let (event_tx, mut event_rx) = mpsc::channel::<MinerEvent>(256);
     let cfg_clone = cfg.clone();
     let shutdown_clone = shutdown.clone();
@@ -230,7 +230,7 @@ async fn run_mining(config_path: &str) -> Result<()> {
         miner::run_miner(&cfg_clone, shutdown_clone, event_tx, logger_clone).await
     });
 
-    // Pool API polling (read-only, interval konservatif)
+    // Pool API polling (read-only, conservative interval)
     let worker_shared = Arc::new(tokio::sync::Mutex::new(None::<String>));
     let pool_snapshot = Arc::new(tokio::sync::Mutex::new(None::<pool_api::MinerSnapshot>));
     let pool_task = if cfg.monitoring.pool_api_enabled {
@@ -246,7 +246,7 @@ async fn run_mining(config_path: &str) -> Result<()> {
         None
     };
 
-    // 9. Loop tampilan — baca events dan perbarui stats
+    // 9. Display loop — read events and update stats
     let mut stats = MinerStats::new();
     println!("{}", stats.render_header());
     println!();
@@ -261,11 +261,11 @@ async fn run_mining(config_path: &str) -> Result<()> {
                     *worker_shared.lock().await = Some(w);
                 }
 
-                // Tampilkan baris miner apa adanya
+                // Print miner line as-is
                 println!("{}", line);
 
-                // Tampilkan ringkasan setiap N baris (sederhana)
-                // Header sekali saja setelah pool terdeteksi
+                // Print summary every N lines (simple approach)
+                // Show header once after the pool is detected
                 if !header_shown && stats.pool_info.is_some() {
                     println!();
                     println!("{}", stats.render_header());
@@ -279,19 +279,19 @@ async fn run_mining(config_path: &str) -> Result<()> {
                 delay_secs,
             } => {
                 println!(
-                    "\n⟳  Miner restart #{} dalam {} detik...",
+                    "\n⟳  Miner restart #{} in {} seconds...",
                     attempt, delay_secs
                 );
             }
 
             MinerEvent::Stopped => {
-                println!("\n■  Miner dihentikan.");
+                println!("\n■  Miner stopped.");
                 break;
             }
         }
     }
 
-    // 10. Tunggu miner task selesai
+    // 10. Wait for the miner task to finish
     if let Err(e) = miner_task.await {
         error!("Miner task error: {}", e);
     }
@@ -300,18 +300,18 @@ async fn run_mining(config_path: &str) -> Result<()> {
         t.abort();
     }
 
-    println!("\nRingkasan sesi:\n  {}", stats.render_summary());
+    println!("\nSession summary:\n  {}", stats.render_summary());
     {
         let snap = pool_snapshot.lock().await.clone();
         println!("\n{}", stats.render_dashboard(None, 0, snap.as_ref()));
     }
-    // InstanceLock Drop membersihkan z0-mine.lock
+    // InstanceLock Drop cleans up z0-mine.lock
     println!();
 
     Ok(())
 }
 
-/// Tangani subcommand `config`.
+/// Handle the `config` subcommand.
 async fn handle_config_cmd(
     config_path: &str,
     show: bool,
@@ -321,7 +321,7 @@ async fn handle_config_cmd(
     cpu_workers: Option<u32>,
     devices: Option<String>,
 ) -> Result<()> {
-    // Muat config yang ada atau buat baru lewat wizard
+    // Load existing config or create via wizard
     let mut cfg = config::load_or_create(config_path)?;
 
     if show {
@@ -329,7 +329,7 @@ async fn handle_config_cmd(
         return Ok(());
     }
 
-    // Terapkan perubahan
+    // Apply changes
     let mut changed = false;
 
     if let Some(addr) = address {
@@ -357,19 +357,19 @@ async fn handle_config_cmd(
 
     if changed {
         config::save(&cfg, config_path)?;
-        println!("✓ Config diperbarui dan disimpan ke {}", config_path);
+        println!("✓ Config updated and saved to {}", config_path);
     } else {
-        println!("Tidak ada perubahan. Gunakan --show untuk melihat config saat ini.");
+        println!("No changes. Use --show to view the current config.");
     }
 
     Ok(())
 }
 
-/// Bangun HTTP client dengan rustls (tanpa openssl).
+/// Build an HTTP client with rustls (no openssl).
 fn build_http_client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .use_rustls_tls()
         .user_agent("z0-mine/0.1.0")
         .build()
-        .context("Gagal membuat HTTP client")
+        .context("Failed to build HTTP client")
 }

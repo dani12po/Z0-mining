@@ -2,7 +2,7 @@
 name = "z0-mine"
 version = "0.2.0"
 edition = "2021"
-description = "Manager mining Z0 QPoW via pool resmi z0-Network"
+description = "Z0 QPoW mining manager via the official z0-Network pool"
 authors = []
 
 [[bin]]
@@ -13,15 +13,15 @@ path = "src/main.rs"
 # CLI
 clap = { version = "4", features = ["derive"] }
 
-# Serialisasi config
+# Config serialization
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 serde_json = "1"
 
-# HTTP (TLS via rustls, tanpa openssl)
+# HTTP (TLS via rustls, no openssl)
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
 
-# Hashing checksum
+# Checksum hashing
 sha2 = "0.10"
 hex = "0.4"
 
@@ -35,20 +35,20 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Error handling
 anyhow = "1"
 
-# Waktu & formatting
+# Time & formatting
 chrono = { version = "0.4", features = ["serde"] }
 
-# Bytes stream untuk download progress
+# Bytes stream for download progress
 futures-util = "0.3"
 
 # Signal handling (Ctrl+C)
 ctrlc = { version = "3", features = ["termination"] }
 
-# Ekstrak ZIP — hanya Windows
+# ZIP extraction — Windows only
 [target.'cfg(target_os = "windows")'.dependencies]
 zip = "2"
 
-# Ekstrak tar.gz — hanya Linux/Mac
+# tar.gz extraction — Linux/Mac only
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 flate2 = "1"
 tar = "0.4"

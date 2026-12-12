@@ -1,35 +1,35 @@
 # AUDIT REPORT — Z0-MINE v0.2.0 (2026-12-12)
 
-Sumber resmi diverifikasi: GitHub Releases API z0-Network/z0-Miner v1.0.0
-(asset windows `.zip` sha256 `d2a1a594…84781`, linux `.tar.gz` sha256
-`af9fc442…040f0`, asset `SHA256SUMS` ada) dan fixture nyata `logs/miner.log`.
+Official sources verified: GitHub Releases API z0-Network/z0-Miner v1.0.0
+(windows `.zip` asset sha256 `d2a1a594…84781`, linux `.tar.gz` sha256
+`af9fc442…040f0`, `SHA256SUMS` asset present) and real fixture `logs/miner.log`.
 
-## Temuan & perbaikan
+## Findings & fixes
 
-| # | Temuan | Status |
-|---|--------|--------|
-| 1 | Parser hanya kenal `kH/s`, tidak `KH/s`; cari `accepted` padahal miner pakai `ok/bad`; counter kumulatif dijumlah per baris | FIXED — `src/display.rs` parse format asli, simpan nilai terakhir, tests fixture nyata |
-| 2 | Worker ID (`z0w….RIG`), pool, lane, payout, engine/GPU/backend, network, blocks tidak lengkap | FIXED — semua diparse dari baris registrasi/engine/connecting |
-| 3 | Tidak ada integrasi Pool API | FIXED (parsial live) — `src/pool_api.rs` read-only, polling ≥30s, hormati 429/Retry-After. **UNVERIFIED live:** `pool.z0.network/api/*` menjawab 403 dari lingkungan audit; parser toleran field tambahan, kegagalan dilaporkan apa adanya |
-| 4 | Updater menghapus binary lama sebelum verifikasi; checksum versi baru bisa di-skip via prompt interaktif; versi asset hardcoded | FIXED — `src/setup.rs`: GitHub Releases API, digest asset / `SHA256SUMS`, download ke tempdir (batas 512MB), verifikasi sebelum ekstrak, staged + atomic replace + rollback, metadata `bin/install.json`, platform tanpa release resmi ditolak eksplisit (macOS dll.) |
-| 5 | Binary existing hanya dicek ada | FIXED — hash diverifikasi vs metadata; tanpa metadata dicatat baseline `verified=false` (provenance UNVERIFIED) |
-| 6 | Restart: backoff tanpa reset stabil, tanpa circuit breaker, reason/exit code hilang | FIXED — `src/miner.rs`: reset setelah `stable_runtime_seconds`, circuit breaker `max_consecutive_failures`, counter restart |
-| 7 | Watchdog hanya timeout output | IMPROVED — dapat dimatikan/dikonfigurasi; tidak restart hanya karena belum ada share; tetap berbasis tidak-adanya-output > timeout (miner resmi output tiap ±10s) |
-| 8 | Lock file plain tidak mencegah duplikat; race cleanup | FIXED — `InstanceLock` `create_new` atomik + Drop cleanup bila pid cocok (`src/status.rs`) |
-| 9 | Logger race rotasi vs append; payout address penuh ikut log via `Command` debug | FIXED — single-writer lock menahan rotasi+append, redaksi `z01…`, log perintah tanpa alamat |
-| 10 | Config hanya field flat | FIXED backward-compatible — nested `[watchdog][restart][monitoring][logging]` dengan default; config lama (tanpa nested) tetap valid & nilai legacy dihormati |
+| # | Finding | Status |
+|---|---------|--------|
+| 1 | Parser only recognised `kH/s`, not `KH/s`; searched for `accepted` while the miner uses `ok/bad`; cumulative counters summed per line | FIXED — `src/display.rs` parses the native format, stores the last value, real-fixture tests |
+| 2 | Worker ID (`z0w….RIG`), pool, lane, payout, engine/GPU/backend, network, blocks incomplete | FIXED — all parsed from registration/engine/connecting lines |
+| 3 | No Pool API integration | FIXED (partial live) — `src/pool_api.rs` read-only, polling ≥30 s, respects 429/Retry-After. **UNVERIFIED live:** `pool.z0.network/api/*` returned 403 from audit environment; parser tolerates extra fields, failures reported as-is |
+| 4 | Updater deleted the old binary before verification; new-version checksum could be skipped via interactive prompt; asset version hardcoded | FIXED — `src/setup.rs`: GitHub Releases API, asset digest / `SHA256SUMS`, download to tempdir (512 MB limit), verify before extraction, staged + atomic replace + rollback, `bin/install.json` metadata, platforms without an official release explicitly rejected (macOS etc.) |
+| 5 | Existing binary only checked for presence | FIXED — hash verified against metadata; without metadata a baseline of `verified=false` is recorded (provenance UNVERIFIED) |
+| 6 | Restart: backoff without stable reset, no circuit breaker, reason/exit code missing | FIXED — `src/miner.rs`: reset after `stable_runtime_seconds`, `max_consecutive_failures` circuit breaker, restart counter |
+| 7 | Watchdog only on output timeout | IMPROVED — can be disabled/configured; does not restart just because no share has been seen; still based on absence-of-output > timeout (official miner outputs every ±10 s) |
+| 8 | Plain lock file did not prevent duplicates; cleanup race | FIXED — atomic `InstanceLock` `create_new` + Drop cleanup when pid matches (`src/status.rs`) |
+| 9 | Logger rotation vs append race; full payout address leaked to logs via `Command` debug | FIXED — single-writer lock serialises rotation+append, `z01…` redaction, command logged without address |
+| 10 | Config had flat fields only | FIXED backward-compatible — nested `[watchdog][restart][monitoring][logging]` with defaults; old flat config (without nested sections) remains valid and legacy values are honoured |
 
 ## Wallet (`wallet.py`, `test_wallet.py`)
 
-Tidak diubah. Test suite wallet: **63 tests OK (1 skipped)**. Catatan keamanan
-existing dipertahankan: seed tidak disimpan default, `--save-seed` /
-`--auto-passphrase` opt-in; `chmod 0600` tidak setara ACL Windows (UNVERIFIED
-perbaikan di luar scope kode ini, tidak diklaim setara).
+Unchanged. Wallet test suite: **63 tests OK (1 skipped)**. Existing security notes
+retained: seed not saved by default, `--save-seed` /
+`--auto-passphrase` are opt-in; `chmod 0600` is not equivalent to Windows ACLs (UNVERIFIED
+fix outside the scope of this code, not claimed as equivalent).
 
-## Yang TIDAK diklaim
+## What is NOT claimed
 
-- Respons live Pool API (403 saat audit) — skema field ditandai toleran + UNVERIFIED.
-- `cargo clippy` — komponen tidak terpasang di toolchain lokal; tidak dijalankan,
-  tidak diklaim lolos.
-- Device detection/benchmark tetap mendelegasikan ke `z0-miner devices|benchmark`
-  resmi (tidak ada path CUDA→Vulkan→CPU bypass buatan manager).
+- Live Pool API responses (403 during audit) — field schema marked tolerant + UNVERIFIED.
+- `cargo clippy` — component not installed on local toolchain; not run,
+  not claimed to pass.
+- Device detection/benchmark continues to delegate to the official `z0-miner devices|benchmark`
+  commands (no manager-side CUDA→Vulkan→CPU bypass path).

@@ -39,12 +39,12 @@ pub fn miner_exists() -> bool {
     Path::new(MINER_BIN).exists()
 }
 
-/// Nama asset resmi per platform. Platform tanpa release resmi -> error eksplisit.
+/// Official asset name per platform. Platforms without an official release -> explicit error.
 pub fn target_asset_name(version: &str) -> Result<String> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("windows", "x86_64") => Ok(format!("z0-miner-{}-windows-x86_64-cuda.zip", version)),
         ("linux", "x86_64") => Ok(format!("z0-miner-{}-linux-x86_64-cuda.tar.gz", version)),
-        (os, arch) => bail!("Platform tidak didukung release resmi z0-miner: {}-{} (hanya windows-x86_64 & linux-x86_64)", os, arch),
+        (os, arch) => bail!("Platform not supported by official z0-miner release: {}-{} (only windows-x86_64 & linux-x86_64)", os, arch),
     }
 }
 
@@ -52,7 +52,7 @@ pub fn select_asset<'a>(rel: &'a [GhAsset], version: &str) -> Result<&'a GhAsset
     let want = target_asset_name(version)?;
     rel.iter()
         .find(|a| a.name == want)
-        .with_context(|| format!("Asset {} tidak ditemukan di release v{}", want, version))
+        .with_context(|| format!("Asset {} not found in release v{}", want, version))
 }
 
 pub fn parse_sha256sums(text: &str, asset: &str) -> Option<String> {
@@ -84,12 +84,12 @@ pub fn load_metadata() -> Option<InstallMetadata> {
 fn save_metadata(m: &InstallMetadata) -> Result<()> {
     std::fs::create_dir_all("bin")?;
     std::fs::write(metadata_path(), serde_json::to_string_pretty(m)?)
-        .context("Gagal menulis metadata instalasi")?;
+        .context("Failed to write install metadata")?;
     Ok(())
 }
 
-/// Verifikasi binary existing terhadap metadata instalasi.
-/// Tanpa metadata: catat hash saat ini sebagai baseline (provenance UNVERIFIED), jangan hapus binary.
+/// Verify the existing binary against install metadata.
+/// Without metadata: record the current hash as a baseline (provenance UNVERIFIED), do not delete the binary.
 pub fn verify_existing_binary() -> Result<bool> {
     if !miner_exists() {
         return Ok(false);
@@ -99,13 +99,13 @@ pub fn verify_existing_binary() -> Result<bool> {
         Some(m) if m.binary_sha256.eq_ignore_ascii_case(&actual) => Ok(true),
         Some(m) => {
             warn!(
-                "Hash binary tidak cocok metadata (expected {}, actual {})",
+                "Binary hash does not match metadata (expected {}, actual {})",
                 m.binary_sha256, actual
             );
             Ok(false)
         }
         None => {
-            warn!("Metadata instalasi tidak ada; binary existing dicatat sebagai baseline UNVERIFIED sha256={}", actual);
+            warn!("Install metadata not found; existing binary recorded as UNVERIFIED baseline sha256={}", actual);
             save_metadata(&InstallMetadata {
                 version: crate::config::MINER_VERSION.into(),
                 asset_name: target_asset_name(crate::config::MINER_VERSION).unwrap_or_default(),
@@ -121,19 +121,19 @@ pub fn verify_existing_binary() -> Result<bool> {
 
 pub async fn ensure_miner(client: &reqwest::Client) -> Result<()> {
     if miner_exists() && verify_existing_binary()? {
-        println!("✓ z0-miner sudah terpasang dan hash terverifikasi terhadap metadata instalasi.");
+        println!("✓ z0-miner is already installed and hash verified against install metadata.");
         return Ok(());
     }
     install_latest(client).await
 }
 
 pub async fn update(client: &reqwest::Client) -> Result<()> {
-    println!("Memeriksa versi terbaru z0-miner via GitHub Releases API...");
+    println!("Checking for the latest z0-miner version via GitHub Releases API...");
     let rel = fetch_latest_release(client).await?;
     let version = rel.tag_name.trim_start_matches('v').to_string();
-    println!("  Versi terbaru: {}", version);
+    println!("  Latest version: {}", version);
     install_release(client, &rel, &version).await?;
-    println!("✓ Update ke z0-miner v{} selesai.", version);
+    println!("✓ Update to z0-miner v{} complete.", version);
     Ok(())
 }
 
@@ -143,31 +143,31 @@ async fn install_latest(client: &reqwest::Client) -> Result<()> {
     install_release(client, &rel, &version).await
 }
 
-/// Download -> verifikasi checksum -> ekstrak ke staging -> atomic replace (+rollback).
-/// Binary lama TIDAK pernah dihapus sebelum pengganti terverifikasi.
+/// Download -> verify checksum -> extract to staging -> atomic replace (+rollback).
+/// The old binary is NEVER deleted before the replacement is verified.
 async fn install_release(client: &reqwest::Client, rel: &GhRelease, version: &str) -> Result<()> {
     let asset = select_asset(&rel.assets, version)?;
     let expected = match asset.digest.as_deref().and_then(parse_asset_digest) {
         Some(h) => h,
         None => fetch_sha256sums_hash(client, rel, &asset.name).await
-            .context("Checksum resmi tidak tersedia dari digest asset maupun SHA256SUMS; instalasi dibatalkan")?,
+            .context("Official checksum not available from asset digest or SHA256SUMS; installation aborted")?,
     };
     let tmpdir = std::env::temp_dir().join(format!("z0-mine-{}-{}", std::process::id(), version));
     std::fs::create_dir_all(&tmpdir)?;
     let archive = tmpdir.join(&asset.name);
-    println!("⬇  Mengunduh {} ...", asset.name);
+    println!("⬇  Downloading {} ...", asset.name);
     download(client, &asset.browser_download_url, &archive).await?;
     let actual = sha256_file(&archive)?;
     if !actual.eq_ignore_ascii_case(&expected) {
         let _ = std::fs::remove_dir_all(&tmpdir);
-        bail!("Checksum arsip TIDAK cocok.\n  Diharapkan: {}\n  Aktual:     {}\nBinary TIDAK dijalankan.", expected, actual);
+        bail!("Archive checksum MISMATCH.\n  Expected: {}\n  Actual:   {}\nBinary NOT executed.", expected, actual);
     }
-    println!("✓ Checksum arsip valid.");
+    println!("✓ Archive checksum valid.");
     let staged = tmpdir.join("z0-miner.staged");
     extract_to(&archive, &staged)?;
     if !staged.exists() || std::fs::metadata(&staged)?.len() == 0 {
         let _ = std::fs::remove_dir_all(&tmpdir);
-        bail!("Arsip tidak berisi binary yang valid.");
+        bail!("Archive does not contain a valid binary.");
     }
     let bin_hash = sha256_file(&staged)?;
     #[cfg(unix)]
@@ -187,7 +187,7 @@ async fn install_release(client: &reqwest::Client, rel: &GhRelease, version: &st
     )?;
     let _ = std::fs::remove_dir_all(&tmpdir);
     println!(
-        "✓ z0-miner v{} siap digunakan (sha256 binary {}).",
+        "✓ z0-miner v{} ready (binary sha256 {}).",
         version,
         &bin_hash[..12]
     );
@@ -205,10 +205,10 @@ fn atomic_replace(
     std::fs::create_dir_all("bin")?;
     let dest = PathBuf::from(MINER_BIN);
     let tmp_dest = PathBuf::from("bin/.z0-miner.new");
-    std::fs::copy(staged, &tmp_dest).context("Gagal menyiapkan binary baru")?;
+    std::fs::copy(staged, &tmp_dest).context("Failed to stage new binary")?;
     let had_old = dest.exists();
     if had_old {
-        std::fs::rename(&dest, BACKUP_PATH).context("Gagal mem-backup binary lama")?;
+        std::fs::rename(&dest, BACKUP_PATH).context("Failed to back up old binary")?;
     }
     match std::fs::rename(&tmp_dest, &dest) {
         Ok(()) => {
@@ -220,13 +220,13 @@ fn atomic_replace(
                 source_url: url.into(),
                 verified: true,
             }) {
-                // rollback bila metadata gagal
-                warn!("Gagal simpan metadata: {}", e);
+                // rollback if metadata save fails
+                warn!("Failed to save metadata: {}", e);
                 let _ = std::fs::remove_file(&dest);
                 if had_old {
                     let _ = std::fs::rename(BACKUP_PATH, &dest);
                 }
-                bail!("Rollback: metadata instalasi gagal disimpan");
+                bail!("Rollback: install metadata could not be saved");
             }
             if had_old {
                 let _ = std::fs::remove_file(BACKUP_PATH);
@@ -237,7 +237,7 @@ fn atomic_replace(
             if had_old {
                 let _ = std::fs::rename(BACKUP_PATH, &dest);
             }
-            bail!("Gagal mengganti binary secara atomic: {}", e)
+            bail!("Failed to atomically replace binary: {}", e)
         }
     }
 }
@@ -251,7 +251,7 @@ async fn fetch_sha256sums_hash(
         .assets
         .iter()
         .find(|a| a.name == "SHA256SUMS")
-        .context("Asset SHA256SUMS tidak ada di release")?;
+        .context("SHA256SUMS asset not found in release")?;
     let text = client
         .get(&sums.browser_download_url)
         .send()
@@ -259,7 +259,7 @@ async fn fetch_sha256sums_hash(
         .error_for_status()?
         .text()
         .await?;
-    parse_sha256sums(&text, asset_name).context("Hash asset tidak ditemukan di SHA256SUMS")
+    parse_sha256sums(&text, asset_name).context("Asset hash not found in SHA256SUMS")
 }
 
 async fn fetch_latest_release(client: &reqwest::Client) -> Result<GhRelease> {
@@ -269,13 +269,13 @@ async fn fetch_latest_release(client: &reqwest::Client) -> Result<GhRelease> {
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
-        .context("Gagal menghubungi GitHub API")?;
+        .context("Failed to reach GitHub API")?;
     if !resp.status().is_success() {
         bail!("GitHub API HTTP {}", resp.status());
     }
     resp.json()
         .await
-        .context("Gagal parse JSON GitHub Releases")
+        .context("Failed to parse GitHub Releases JSON")
 }
 
 async fn download(client: &reqwest::Client, url: &str, dest: &Path) -> Result<()> {
@@ -284,43 +284,43 @@ async fn download(client: &reqwest::Client, url: &str, dest: &Path) -> Result<()
         .header("User-Agent", "z0-mine/0.2.0")
         .send()
         .await
-        .with_context(|| format!("Gagal menghubungi {}", url))?;
+        .with_context(|| format!("Failed to reach {}", url))?;
     if !resp.status().is_success() {
-        bail!("HTTP {} saat mengunduh {}", resp.status(), url);
+        bail!("HTTP {} while downloading {}", resp.status(), url);
     }
     if let Some(len) = resp.content_length() {
         if len > MAX_DOWNLOAD_BYTES {
             bail!(
-                "Download melebihi batas ukuran ({} bytes > {})",
+                "Download exceeds size limit ({} bytes > {})",
                 len,
                 MAX_DOWNLOAD_BYTES
             );
         }
     }
     let mut file =
-        std::fs::File::create(dest).with_context(|| format!("Gagal membuat {}", dest.display()))?;
+        std::fs::File::create(dest).with_context(|| format!("Failed to create {}", dest.display()))?;
     let mut downloaded: u64 = 0;
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.context("Error stream unduhan")?;
+        let chunk = chunk.context("Download stream error")?;
         downloaded += chunk.len() as u64;
         if downloaded > MAX_DOWNLOAD_BYTES {
             drop(file);
             let _ = std::fs::remove_file(dest);
-            bail!("Download melebihi batas ukuran");
+            bail!("Download exceeds size limit");
         }
-        file.write_all(&chunk).context("Gagal menulis chunk")?;
+        file.write_all(&chunk).context("Failed to write chunk")?;
     }
     file.flush()?;
-    info!("Unduhan selesai {} bytes", downloaded);
+    info!("Download complete {} bytes", downloaded);
     Ok(())
 }
 
 pub fn sha256_file(path: &Path) -> Result<String> {
     let mut f =
-        std::fs::File::open(path).with_context(|| format!("Gagal membaca {}", path.display()))?;
+        std::fs::File::open(path).with_context(|| format!("Failed to read {}", path.display()))?;
     let mut h = Sha256::new();
-    std::io::copy(&mut f, &mut h).context("Gagal hash file")?;
+    std::io::copy(&mut f, &mut h).context("Failed to hash file")?;
     Ok(format!("{:x}", h.finalize()))
 }
 
@@ -331,29 +331,29 @@ fn extract_to(archive: &Path, staged: &Path) -> Result<()> {
     } else if name.ends_with(".tar.gz") {
         extract_tar_to(archive, staged)
     } else {
-        bail!("Format arsip tidak dikenal: {}", name)
+        bail!("Unknown archive format: {}", name)
     }
 }
 
 #[cfg(target_os = "windows")]
 fn extract_zip_to(archive: &Path, staged: &Path) -> Result<()> {
     let file = std::fs::File::open(archive)?;
-    let mut zip = zip::ZipArchive::new(file).context("Gagal membaca ZIP")?;
+    let mut zip = zip::ZipArchive::new(file).context("Failed to read ZIP")?;
     for i in 0..zip.len() {
         let mut e = zip.by_index(i)?;
         let n = e.name().to_string();
-        // Safe extraction: hanya entry binary, tidak mengikuti path traversal (tulis ke staged).
+        // Safe extraction: only the binary entry, no path traversal (write to staged).
         if n.ends_with("z0-miner.exe") || n == "z0-miner.exe" {
             let mut out = std::fs::File::create(staged)?;
-            std::io::copy(&mut e, &mut out).context("Gagal menyalin binary")?;
+            std::io::copy(&mut e, &mut out).context("Failed to copy binary")?;
             return Ok(());
         }
     }
-    bail!("z0-miner.exe tidak ditemukan dalam ZIP")
+    bail!("z0-miner.exe not found in ZIP")
 }
 #[cfg(not(target_os = "windows"))]
 fn extract_zip_to(_a: &Path, _s: &Path) -> Result<()> {
-    bail!("ZIP tidak didukung di platform ini")
+    bail!("ZIP not supported on this platform")
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -362,7 +362,7 @@ fn extract_tar_to(archive: &Path, staged: &Path) -> Result<()> {
     use tar::Archive;
     let file = std::fs::File::open(archive)?;
     let mut tar = Archive::new(GzDecoder::new(file));
-    for entry in tar.entries().context("Gagal membaca tar.gz")? {
+    for entry in tar.entries().context("Failed to read tar.gz")? {
         let mut entry = entry?;
         let p = entry.path()?.to_string_lossy().to_string();
         if p.ends_with("z0-miner") || p == "z0-miner" {
@@ -370,11 +370,11 @@ fn extract_tar_to(archive: &Path, staged: &Path) -> Result<()> {
             return Ok(());
         }
     }
-    bail!("z0-miner tidak ditemukan dalam tar.gz")
+    bail!("z0-miner not found in tar.gz")
 }
 #[cfg(target_os = "windows")]
 fn extract_tar_to(_a: &Path, _s: &Path) -> Result<()> {
-    bail!("tar.gz tidak didukung di Windows; gunakan ZIP resmi")
+    bail!("tar.gz not supported on Windows; use the official ZIP")
 }
 
 pub async fn check_pool_connection() -> Result<()> {
@@ -387,11 +387,11 @@ pub async fn check_pool_connection() -> Result<()> {
     .await
     {
         Ok(Ok(_)) => {
-            println!("✓ Koneksi ke pool.z0.network berhasil.");
+            println!("✓ Connection to pool.z0.network successful.");
             Ok(())
         }
-        Ok(Err(e)) => bail!("Gagal terhubung ke pool.z0.network:443: {}", e),
-        Err(_) => bail!("Timeout terhubung ke pool.z0.network:443"),
+        Ok(Err(e)) => bail!("Failed to connect to pool.z0.network:443: {}", e),
+        Err(_) => bail!("Timeout connecting to pool.z0.network:443"),
     }
 }
 

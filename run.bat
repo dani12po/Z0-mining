@@ -1,4 +1,4 @@
 @echo off
-REM z0-mine — Jalankan mining Z0 QPoW
-REM Prasyarat: Rust terinstal (https://rustup.rs)
+REM z0-mine — Run Z0 QPoW mining
+REM Prerequisite: Rust installed (https://rustup.rs)
 cargo run --release -- %*

@@ -3,29 +3,29 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-/// Lokasi config default relatif terhadap direktori kerja
+/// Default config location relative to the working directory
 #[allow(dead_code)]
 pub const CONFIG_PATH: &str = "config.toml";
 
-/// Versi miner resmi terbaru (diupdate lewat `update`)
+/// Latest official miner version (updated via `update`)
 pub const MINER_VERSION: &str = "1.0.0";
 
-/// URL GitHub Releases untuk z0-miner
+/// GitHub Releases URL for z0-miner
 pub const RELEASES_URL: &str = "https://api.github.com/repos/z0-Network/z0-Miner/releases/latest";
 
-/// SHA-256 release v1.0.0 yang terverifikasi dari halaman GitHub Releases
+/// SHA-256 of the verified v1.0.0 release from the GitHub Releases page
 #[allow(dead_code)]
 pub const SHA256_WINDOWS: &str = "d2a1a5948bae4e6bfe70f3f1c009a77b854893ceac0151be7595db16f9c84781";
 #[allow(dead_code)]
 pub const SHA256_LINUX: &str = "af9fc442acb8935dd372831641bd6851b2af92e7ea511e5e26353940740f040f";
 
-/// Nama file biner miner
+/// Miner binary filename
 #[cfg(target_os = "windows")]
 pub const MINER_BIN: &str = "bin\\z0-miner.exe";
 #[cfg(not(target_os = "windows"))]
 pub const MINER_BIN: &str = "bin/z0-miner";
 
-/// URL download arsip miner
+/// Miner archive download URL
 #[cfg(target_os = "windows")]
 #[allow(dead_code)]
 pub const MINER_ARCHIVE_NAME: &str = "z0-miner-1.0.0-windows-x86_64-cuda.zip";
@@ -40,14 +40,14 @@ pub fn miner_download_url() -> String {
     )
 }
 
-/// Panjang minimum short address z0 (tanpa subaddress tag)
+/// Minimum length of a short z0 address (without subaddress tag)
 pub const ADDR_SHORT_MIN: usize = 62;
-/// Panjang maksimum short address z0 (dengan subaddress tag)
+/// Maximum length of a short z0 address (with subaddress tag)
 pub const ADDR_SHORT_MAX: usize = 70;
-/// Panjang alamat long form (sekitar 2873 karakter) — validasi minimal
+/// Length of a long-form address (around 2873 characters) — minimal validation
 pub const ADDR_LONG_MIN: usize = 200;
 
-/// Engine yang didukung z0-miner
+/// Engines supported by z0-miner
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Engine {
@@ -77,7 +77,7 @@ impl std::str::FromStr for Engine {
             "wgpu" => Ok(Engine::Wgpu),
             "cpu" => Ok(Engine::Cpu),
             other => bail!(
-                "Engine tidak dikenal: '{}'. Pilih: auto, cuda, wgpu, cpu",
+                "Unknown engine: '{}'. Choose: auto, cuda, wgpu, cpu",
                 other
             ),
         }
@@ -86,34 +86,34 @@ impl std::str::FromStr for Engine {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
-    /// Alamat payout z0 (z01...)
+    /// z0 payout address (z01...)
     pub address: String,
 
-    /// Nama worker/rig yang tampil di pool
+    /// Worker/rig name shown on the pool
     #[serde(default = "default_rig")]
     pub rig: String,
 
-    /// Engine mining
+    /// Mining engine
     #[serde(default = "default_engine")]
     pub engine: Engine,
 
-    /// Nomor GPU yang dipakai (opsional, contoh: "0,1")
+    /// GPU numbers to use (optional, e.g. "0,1")
     #[serde(default)]
     pub devices: Option<String>,
 
-    /// Jumlah thread CPU (opsional)
+    /// Number of CPU threads (optional)
     #[serde(default)]
     pub cpu_workers: Option<u32>,
 
-    /// Throttle GPU dalam milidetik (opsional, untuk desktop)
+    /// GPU throttle in milliseconds (optional, for desktop use)
     #[serde(default)]
     pub gpu_throttle_ms: Option<u32>,
 
-    /// Menit tanpa output sebelum watchdog restart miner (legacy, kompatibel config lama)
+    /// Minutes without output before watchdog restarts the miner (legacy, compatible with old config)
     #[serde(default = "default_watchdog_minutes")]
     pub watchdog_minutes: u64,
 
-    /// Maksimum detik backoff antara restart (legacy)
+    /// Maximum backoff seconds between restarts (legacy)
     #[serde(default = "default_max_backoff_secs")]
     pub max_backoff_secs: u64,
 
@@ -228,9 +228,9 @@ fn default_log_files() -> u32 {
 }
 
 impl Config {
-    /// Timeout watchdog efektif: nilai nested jika eksplisit lebih masuk akal, else legacy menit.
+    /// Effective watchdog timeout: use nested value if it makes more sense, else use legacy minutes.
     pub fn watchdog_timeout_secs(&self) -> u64 {
-        // Nested default 300 == legacy 5*60; legacy field menang bila diubah user lama.
+        // Nested default 300 == legacy 5*60; legacy field wins if changed by an old user.
         let legacy = self.watchdog_minutes.saturating_mul(60);
         if legacy != 300 {
             legacy
@@ -248,19 +248,19 @@ impl Config {
     pub fn validate(&self) -> Result<()> {
         validate_address(&self.address)?;
         if self.watchdog.timeout_seconds == 0 {
-            bail!("watchdog.timeout_seconds harus > 0");
+            bail!("watchdog.timeout_seconds must be > 0");
         }
         if self.restart.max_backoff_seconds == 0 {
-            bail!("restart.max_backoff_seconds harus > 0");
+            bail!("restart.max_backoff_seconds must be > 0");
         }
         if self.restart.initial_backoff_seconds > self.restart.max_backoff_seconds {
             bail!("initial_backoff > max_backoff");
         }
         if self.monitoring.poll_interval_seconds < 10 {
-            bail!("monitoring.poll_interval_seconds minimal 10 (rate limit pool)");
+            bail!("monitoring.poll_interval_seconds minimum 10 (pool rate limit)");
         }
         if self.logging.max_size_mb == 0 || self.logging.max_files == 0 {
-            bail!("logging max_size_mb/max_files harus > 0");
+            bail!("logging max_size_mb/max_files must be > 0");
         }
         Ok(())
     }
@@ -288,13 +288,13 @@ fn hostname() -> String {
         .unwrap_or_else(|_| "rig".to_string())
 }
 
-/// Validasi alamat z0.
-/// Aturan: harus diawali "z01", dan panjangnya 62–70 karakter (short form,
-/// subaddress tag menambah beberapa karakter) atau ≥200 karakter (long form).
+/// Validate a z0 address.
+/// Rules: must start with "z01", and length must be 62–70 characters (short form,
+/// subaddress tag adds a few characters) or ≥200 characters (long form).
 pub fn validate_address(addr: &str) -> Result<()> {
     if !addr.starts_with("z01") {
         bail!(
-            "Alamat harus diawali 'z01', bukan '{}'",
+            "Address must start with 'z01', not '{}'",
             &addr[..addr.len().min(10)]
         );
     }
@@ -308,8 +308,8 @@ pub fn validate_address(addr: &str) -> Result<()> {
         return Ok(());
     }
     bail!(
-        "Panjang alamat tidak valid: {} karakter. \
-        Short address: {}–{} karakter, long address: ≥{} karakter.",
+        "Invalid address length: {} characters. \
+        Short address: {}–{} characters, long address: ≥{} characters.",
         len,
         ADDR_SHORT_MIN,
         ADDR_SHORT_MAX,
@@ -317,31 +317,31 @@ pub fn validate_address(addr: &str) -> Result<()> {
     );
 }
 
-/// Muat config dari file. Kalau tidak ada, jalankan wizard interaktif.
+/// Load config from file. If it does not exist, run the interactive wizard.
 pub fn load_or_create(path: &str) -> Result<Config> {
     let p = PathBuf::from(path);
     if p.exists() {
-        let raw = std::fs::read_to_string(&p).with_context(|| format!("Gagal membaca {}", path))?;
+        let raw = std::fs::read_to_string(&p).with_context(|| format!("Failed to read {}", path))?;
         let cfg: Config = toml::from_str(&raw)
-            .with_context(|| format!("Format config.toml tidak valid: {}", path))?;
-        cfg.validate().with_context(|| "config.toml tidak valid")?;
+            .with_context(|| format!("Invalid config.toml format: {}", path))?;
+        cfg.validate().with_context(|| "config.toml is invalid")?;
         Ok(cfg)
     } else {
         wizard(path)
     }
 }
 
-/// Wizard interaktif untuk pengaturan pertama kali.
+/// Interactive wizard for first-time setup.
 fn wizard(path: &str) -> Result<Config> {
     println!("\n╔══════════════════════════════════════╗");
-    println!("║        z0-mine — Setup Pertama       ║");
+    println!("║        z0-mine — First-Time Setup    ║");
     println!("╚══════════════════════════════════════╝");
     println!();
-    println!("config.toml belum ada. Mari buat sekarang.");
+    println!("config.toml not found. Let's create it now.");
     println!();
 
     let address = loop {
-        print!("Alamat payout z0 (z01...): ");
+        print!("z0 payout address (z01...): ");
         io::stdout().flush()?;
         let mut input = String::new();
         io::stdin().read_line(&mut input)?;
@@ -352,7 +352,7 @@ fn wizard(path: &str) -> Result<Config> {
         }
     };
 
-    print!("Nama rig [{}]: ", hostname());
+    print!("Rig name [{}]: ", hostname());
     io::stdout().flush()?;
     let mut rig_input = String::new();
     io::stdin().read_line(&mut rig_input)?;
@@ -381,14 +381,14 @@ fn wizard(path: &str) -> Result<Config> {
     };
 
     save(&cfg, path)?;
-    println!("\n✓ Config disimpan ke {}\n", path);
+    println!("\n✓ Config saved to {}\n", path);
     Ok(cfg)
 }
 
-/// Simpan config ke file TOML.
+/// Save config to a TOML file.
 pub fn save(cfg: &Config, path: &str) -> Result<()> {
-    let raw = toml::to_string_pretty(cfg).context("Gagal serialisasi config")?;
-    std::fs::write(path, raw).with_context(|| format!("Gagal menulis {}", path))?;
+    let raw = toml::to_string_pretty(cfg).context("Failed to serialize config")?;
+    std::fs::write(path, raw).with_context(|| format!("Failed to write {}", path))?;
     Ok(())
 }
 
@@ -398,28 +398,28 @@ mod tests {
 
     #[test]
     fn valid_short_address() {
-        // 62 karakter (z01 + 59) — batas bawah short form
+        // 62 characters (z01 + 59) — lower bound of short form
         let addr = format!("z01{}", "a".repeat(59));
         assert!(validate_address(&addr).is_ok());
     }
 
     #[test]
     fn valid_short_address_with_subaddress_tag() {
-        // 69 karakter (z01 + 66) — short form dengan subaddress tag
+        // 69 characters (z01 + 66) — short form with subaddress tag
         let addr = format!("z01{}", "a".repeat(66));
         assert!(validate_address(&addr).is_ok());
     }
 
     #[test]
     fn valid_short_address_max() {
-        // 70 karakter (z01 + 67) — batas atas short form
+        // 70 characters (z01 + 67) — upper bound of short form
         let addr = format!("z01{}", "a".repeat(67));
         assert!(validate_address(&addr).is_ok());
     }
 
     #[test]
     fn valid_long_address() {
-        // panjang form ≥200
+        // long form ≥200
         let addr = format!("z01{}", "b".repeat(300));
         assert!(validate_address(&addr).is_ok());
     }
@@ -432,7 +432,7 @@ mod tests {
 
     #[test]
     fn invalid_length_too_short() {
-        // 30 karakter, bukan 62 dan bukan ≥200
+        // 30 characters, neither 62 nor ≥200
         let addr = format!("z01{}", "a".repeat(27));
         assert!(validate_address(&addr).is_err());
     }

@@ -5,8 +5,8 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 
-/// OS-atomic instance lock via create_new (atomik di Windows & POSIX).
-/// Mencegah dua manager/miner bersamaan.
+/// OS-atomic instance lock via create_new (atomic on Windows & POSIX).
+/// Prevents two managers/miners from running simultaneously.
 pub struct InstanceLock {
     path: String,
 }
@@ -25,9 +25,9 @@ impl InstanceLock {
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 let pid = std::fs::read_to_string(path).unwrap_or_default();
-                bail!("Instance z0-mine lain sudah berjalan (lock {} pid={}). Hentikan instance lama atau hapus lock bila yakin stale.", path, pid.trim())
+                bail!("Another z0-mine instance is already running (lock {} pid={}). Stop the old instance or remove the lock if you are sure it is stale.", path, pid.trim())
             }
-            Err(e) => Err(e).with_context(|| format!("Gagal membuat lock {}", path)),
+            Err(e) => Err(e).with_context(|| format!("Failed to create lock {}", path)),
         }
     }
     #[allow(dead_code)]
@@ -90,7 +90,7 @@ pub async fn show_status_full(logger: Arc<Logger>, json: bool) -> Result<()> {
                 Ok(s) => pool_snap = Some(s),
                 Err(e) => {
                     if !json {
-                        println!("Pool API: tidak tersedia ({})", e);
+                        println!("Pool API: unavailable ({})", e);
                     }
                 }
             }
@@ -115,10 +115,10 @@ pub async fn show_status_full(logger: Arc<Logger>, json: bool) -> Result<()> {
     println!("│           z0-mine Status                │");
     println!("└─────────────────────────────────────────┘\n");
     match lock_info() {
-        Some((pid, _)) => println!("Instance manager: BERJALAN (pid {})", pid),
-        None => println!("Instance manager: BERHENTI"),
+        Some((pid, _)) => println!("Manager instance: RUNNING (pid {})", pid),
+        None => println!("Manager instance: STOPPED"),
     }
-    println!("\nMiner (dari log lokal):\n  {}", stats.render_summary());
+    println!("\nMiner (from local log):\n  {}", stats.render_summary());
     if let Some(w) = &stats.worker_id {
         println!("  Worker: {}", w);
     }
@@ -131,9 +131,9 @@ pub async fn show_status_full(logger: Arc<Logger>, json: bool) -> Result<()> {
             p.paid.as_deref().unwrap_or("-")
         );
     }
-    println!("\n── Log terakhir ──────────────────");
+    println!("\n── Recent log ────────────────────");
     if lines.is_empty() {
-        println!("  (belum ada log)");
+        println!("  (no log entries yet)");
     } else {
         for l in lines
             .iter()

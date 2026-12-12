@@ -1,31 +1,31 @@
 """
-wallet.py — Pembungkus z0-wallet resmi untuk z0-mine.
+wallet.py — Official z0-wallet wrapper for z0-mine.
 
-Perintah:
-    python wallet.py create [--name NAMA] [--auto-passphrase] [--save-seed]
+Commands:
+    python wallet.py create [--name NAME] [--auto-passphrase] [--save-seed]
     python wallet.py list
-    python wallet.py address [--wallet-name N] [--set ALAMAT]
+    python wallet.py address [--wallet-name N] [--set ADDRESS]
     python wallet.py backup  [--wallet-name N]
     python wallet.py view-key [--wallet-name N] [--full]
     python wallet.py check   [--wallet-name N]
 
-Struktur folder:
+Folder structure:
     wallet/
       wallet-1/
-        wallet.json        ← file wallet terenkripsi (z0-wallet)
-        backup.json        ← backup publik (z0-wallet)
-        recovery.key       ← recovery key (z0-wallet) — simpan TERPISAH dari backup
-        info.json          ← metadata publik (alamat, tanggal, dll) — TANPA seed/passphrase
-        passphrase.txt     ← HANYA ada jika --auto-passphrase; izin 0600
+        wallet.json        ← encrypted wallet file (z0-wallet)
+        backup.json        ← public backup (z0-wallet)
+        recovery.key       ← recovery key (z0-wallet) — keep SEPARATE from backup
+        info.json          ← public metadata (address, date, etc.) — NO seed/passphrase
+        passphrase.txt     ← ONLY present if --auto-passphrase; permission 0600
       wallet-2/
         ...
 
-Aturan keamanan:
-    - Seed 24 kata TIDAK ditangkap script. create dijalankan tanpa capture stdio.
-    - Passphrase sementara: tempfile 0600, dihapus di finally.
-    - info.json TIDAK memuat seed, private key, atau passphrase.
-    - Binary hanya dari z0-Network/z0 releases, verifikasi SHA-256 wajib.
-    - secrets hanya untuk --auto-passphrase (enkripsi file lokal).
+Security rules:
+    - The 24-word seed is NOT captured by this script. create runs without capturing stdio.
+    - Temporary passphrase: tempfile 0600, deleted in finally.
+    - info.json does NOT contain seed, private key, or passphrase.
+    - Binaries only from z0-Network/z0 releases; SHA-256 verification is mandatory.
+    - secrets is only used for --auto-passphrase (local file encryption).
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ import zipfile
 from typing import Optional
 
 # ---------------------------------------------------------------------------
-# Konstanta
+# Constants
 # ---------------------------------------------------------------------------
 
 VERSION        = "0.2.0"
@@ -64,7 +64,7 @@ ARCHIVES = {
     "linux":   "z0-1.0.0-ge326b91-x86_64-linux-gnu.tar.gz",
 }
 
-# SHA-256 dari GitHub API (field digest pada release assets) — terverifikasi
+# SHA-256 from GitHub API (digest field on release assets) — verified
 SHA256_ARCHIVES = {
     "windows": "4636c7d15572dfb46c33a7c50fa55106d2d151404bea21a6d62032f9b7884be8",
     "linux":   "88060764f95eb1a79f1d0bad7b9e834498c272c1e357776c52b604b2ff2024e3",
@@ -74,16 +74,16 @@ BIN_DIR     = pathlib.Path("bin")
 WALLET_DIR  = pathlib.Path("wallet")
 CONFIG_TOML = pathlib.Path("config.toml")
 
-# Binary yang dibutuhkan per platform
+# Required binaries per platform
 REQUIRED_BINS = {
     "windows": ["z0-wallet.exe", "pa2-prover.exe"],
     "linux":   ["z0-wallet",     "pa2-prover"],
 }
 
-# Panjang alamat yang valid
+# Valid address lengths
 ADDR_SHORT_MIN = 62
 ADDR_SHORT_MAX = 70
-ADDR_LONG_MIN  = 200   # long form ~2873 karakter
+ADDR_LONG_MIN  = 200   # long form ~2873 characters
 
 
 # ---------------------------------------------------------------------------
@@ -97,8 +97,8 @@ def detect_platform() -> str:
     if s == "linux":
         return "linux"
     raise SystemExit(
-        f"Platform '{platform.system()}' belum didukung. "
-        "Gunakan Windows x64 atau Linux x86_64."
+        f"Platform '{platform.system()}' is not supported. "
+        "Use Windows x64 or Linux x86_64."
     )
 
 
@@ -113,23 +113,23 @@ def prover_exe()  -> pathlib.Path: return bin_path("pa2-prover")
 
 
 # ---------------------------------------------------------------------------
-# Validasi alamat
+# Address validation
 # ---------------------------------------------------------------------------
 
 _ADDR_RE = re.compile(r'^[a-zA-Z0-9]+$')
 
 def validate_address(addr: str) -> tuple[bool, str]:
     if not addr.startswith("z01"):
-        return False, f"Harus diawali 'z01', bukan '{addr[:10]}'"
+        return False, f"Must start with 'z01', got '{addr[:10]}'"
     if not _ADDR_RE.match(addr):
-        return False, "Karakter tidak valid (hanya alfanumerik)."
+        return False, "Invalid characters (alphanumeric only)."
     n = len(addr)
     if ADDR_SHORT_MIN <= n <= ADDR_SHORT_MAX:
         return True, ""
     if n >= ADDR_LONG_MIN:
         return True, ""
     return False, (
-        f"Panjang {n} tidak valid. "
+        f"Length {n} is invalid. "
         f"Short: {ADDR_SHORT_MIN}–{ADDR_SHORT_MAX}, long: ≥{ADDR_LONG_MIN}."
     )
 
@@ -147,21 +147,21 @@ def sha256_file(path: pathlib.Path) -> str:
 
 
 def verify_checksum(path: pathlib.Path, expected: str) -> None:
-    print(f"  Memverifikasi checksum {path.name}...", end=" ", flush=True)
+    print(f"  Verifying checksum {path.name}...", end=" ", flush=True)
     actual = sha256_file(path)
     if actual.lower() != expected.lower():
         path.unlink(missing_ok=True)
         raise SystemExit(
-            f"\n✗ Checksum tidak cocok!\n"
-            f"  Diharapkan : {expected}\n"
-            f"  Aktual     : {actual}\n"
-            f"  File {path.name} dihapus."
+            f"\n✗ Checksum mismatch!\n"
+            f"  Expected : {expected}\n"
+            f"  Actual   : {actual}\n"
+            f"  File {path.name} deleted."
         )
     print("✓")
 
 
 # ---------------------------------------------------------------------------
-# Download & ekstrak binary
+# Download & extract binaries
 # ---------------------------------------------------------------------------
 
 def download_with_progress(url: str, dest: pathlib.Path) -> None:
@@ -185,13 +185,13 @@ def download_with_progress(url: str, dest: pathlib.Path) -> None:
                     )
             print()
     except urllib.error.URLError as e:
-        raise SystemExit(f"✗ Gagal mengunduh {url}: {e}")
+        raise SystemExit(f"✗ Failed to download {url}: {e}")
 
 
 def _extract_one(archive: pathlib.Path, basename: str, dest: pathlib.Path,
                  plat: str) -> None:
-    """Ekstrak satu binary (berdasarkan nama file) dari arsip ke dest."""
-    print(f"  Mengekstrak {basename} ke {dest}...", end=" ", flush=True)
+    """Extract a single binary (by filename) from the archive to dest."""
+    print(f"  Extracting {basename} to {dest}...", end=" ", flush=True)
     found = False
 
     if plat == "windows":
@@ -215,8 +215,8 @@ def _extract_one(archive: pathlib.Path, basename: str, dest: pathlib.Path,
 
     if not found:
         raise SystemExit(
-            f"✗ '{basename}' tidak ditemukan dalam arsip. "
-            "Periksa apakah arsip yang diunduh lengkap."
+            f"✗ '{basename}' not found in archive. "
+            "Check that the downloaded archive is complete."
         )
 
     if plat != "windows":
@@ -227,8 +227,8 @@ def _extract_one(archive: pathlib.Path, basename: str, dest: pathlib.Path,
 
 def ensure_binaries(force: bool = False) -> None:
     """
-    Pastikan z0-wallet dan pa2-prover ada di bin/.
-    Jika salah satu kurang, unduh arsip, verifikasi SHA-256, lalu ekstrak.
+    Ensure z0-wallet and pa2-prover are present in bin/.
+    If any are missing, download the archive, verify SHA-256, then extract.
     """
     plat     = detect_platform()
     required = REQUIRED_BINS[plat]
@@ -240,14 +240,14 @@ def ensure_binaries(force: bool = False) -> None:
     BIN_DIR.mkdir(parents=True, exist_ok=True)
 
     if missing:
-        print(f"\nBinary yang dibutuhkan belum ada: {', '.join(missing)}")
+        print(f"\nRequired binaries not found: {', '.join(missing)}")
 
     archive_name = ARCHIVES[plat]
     expected_sha = SHA256_ARCHIVES[plat]
     url          = f"{Z0_GITHUB_BASE}/{Z0_RELEASE_TAG}/{archive_name}"
     archive_path = pathlib.Path(archive_name)
 
-    print(f"Mengunduh z0 v{WALLET_VERSION} ({plat})...")
+    print(f"Downloading z0 v{WALLET_VERSION} ({plat})...")
     download_with_progress(url, archive_path)
 
     try:
@@ -259,7 +259,7 @@ def ensure_binaries(force: bool = False) -> None:
     finally:
         archive_path.unlink(missing_ok=True)
 
-    print(f"✓ Binary siap di {BIN_DIR}/")
+    print(f"✓ Binaries ready in {BIN_DIR}/")
 
 
 # ---------------------------------------------------------------------------
@@ -281,7 +281,7 @@ def get_config_address() -> Optional[str]:
 def set_config_address(addr: str) -> None:
     if CONFIG_TOML.exists():
         shutil.copy2(CONFIG_TOML, str(CONFIG_TOML) + ".bak")
-        print("  Backup config → config.toml.bak")
+        print("  Backed up config → config.toml.bak")
     raw      = read_config_raw()
     new_line = f'address = "{addr}"'
     if re.search(r'^\s*address\s*=', raw, re.MULTILINE):
@@ -289,11 +289,11 @@ def set_config_address(addr: str) -> None:
     else:
         new_raw = new_line + "\n" + raw
     CONFIG_TOML.write_text(new_raw, encoding="utf-8")
-    print("  ✓ Alamat disimpan ke config.toml")
+    print("  ✓ Address saved to config.toml")
 
 
 # ---------------------------------------------------------------------------
-# Izin file
+# File permissions
 # ---------------------------------------------------------------------------
 
 def set_600(path: pathlib.Path) -> None:
@@ -302,11 +302,11 @@ def set_600(path: pathlib.Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Folder wallet
+# Wallet folder
 # ---------------------------------------------------------------------------
 
 def next_wallet_name() -> str:
-    """Kembalikan 'wallet-1', 'wallet-2', ... yang belum ada."""
+    """Return the next available name: 'wallet-1', 'wallet-2', ..."""
     i = 1
     while True:
         name = f"wallet-{i}"
@@ -320,7 +320,7 @@ def wallet_folder(name: str) -> pathlib.Path:
 
 
 def all_wallet_names() -> list[str]:
-    """Kembalikan semua nama wallet yang ada di wallet/, urut."""
+    """Return all wallet names found in wallet/, sorted."""
     if not WALLET_DIR.exists():
         return []
     names = sorted(
@@ -332,32 +332,32 @@ def all_wallet_names() -> list[str]:
 
 def resolve_wallet_name(name_arg: Optional[str]) -> str:
     """
-    Pilih wallet berdasarkan argumen atau default (satu-satunya / terbaru).
-    Raise SystemExit jika ambigu atau tidak ada.
+    Select a wallet by argument or default (the only one / the latest).
+    Raises SystemExit if ambiguous or none exist.
     """
     names = all_wallet_names()
     if not names:
         raise SystemExit(
-            "Belum ada wallet. Jalankan: python wallet.py create"
+            "No wallet found. Run: python wallet.py create"
         )
     if name_arg:
-        # Izinkan angka saja: "1" → "wallet-1"
+        # Allow number only: "1" → "wallet-1"
         candidate = name_arg if name_arg.startswith("wallet-") else f"wallet-{name_arg}"
         if candidate not in names:
             raise SystemExit(
-                f"Wallet '{candidate}' tidak ditemukan.\n"
-                f"Wallet yang ada: {', '.join(names)}"
+                f"Wallet '{candidate}' not found.\n"
+                f"Available wallets: {', '.join(names)}"
             )
         return candidate
     if len(names) == 1:
         return names[0]
-    # Lebih dari satu — tanya
-    print("\nWallet yang tersedia:")
+    # More than one — ask
+    print("\nAvailable wallets:")
     for n in names:
         info = load_info(wallet_folder(n))
         addr = info.get("address_short", "") or info.get("address_long", "")[:20] + "..."
         print(f"  {n}  {addr}")
-    choice = input("Pilih nama wallet: ").strip()
+    choice = input("Select wallet name: ").strip()
     return resolve_wallet_name(choice)
 
 
@@ -372,10 +372,10 @@ def load_info(folder: pathlib.Path) -> dict:
 
 
 def write_info(folder: pathlib.Path, data: dict) -> None:
-    # Pastikan tidak ada field sensitif
+    # Ensure no sensitive fields are present
     for bad in ("seed", "phrase", "mnemonic", "passphrase", "private_key", "secret"):
         if bad in data:
-            raise ValueError(f"info.json tidak boleh memuat field '{bad}'")
+            raise ValueError(f"info.json must not contain field '{bad}'")
     p = folder / "info.json"
     p.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
@@ -389,7 +389,7 @@ def _passphrase_file_path(folder: pathlib.Path) -> pathlib.Path:
 
 
 def read_saved_passphrase(folder: pathlib.Path) -> Optional[str]:
-    """Baca passphrase dari passphrase.txt jika ada."""
+    """Read passphrase from passphrase.txt if it exists."""
     p = _passphrase_file_path(folder)
     if p.exists():
         return p.read_text(encoding="utf-8").splitlines()[0].strip()
@@ -397,23 +397,23 @@ def read_saved_passphrase(folder: pathlib.Path) -> Optional[str]:
 
 
 def ask_passphrase(confirm: bool = True) -> str:
-    """Tanya passphrase via getpass. Konfirmasi jika confirm=True."""
+    """Ask for passphrase via getpass. Confirm if confirm=True."""
     import getpass
     while True:
-        pw = getpass.getpass("Passphrase wallet      : ")
+        pw = getpass.getpass("Wallet passphrase      : ")
         if not pw:
-            print("  Passphrase tidak boleh kosong.")
+            print("  Passphrase must not be empty.")
             continue
         if confirm:
-            pw2 = getpass.getpass("Ulangi passphrase      : ")
+            pw2 = getpass.getpass("Repeat passphrase      : ")
             if pw != pw2:
-                print("  Passphrase tidak cocok, coba lagi.")
+                print("  Passphrases do not match, try again.")
                 continue
         return pw
 
 
 def _write_tmp_passphrase(pw: str) -> pathlib.Path:
-    """Tulis passphrase ke tempfile 0600. Caller wajib hapus di finally."""
+    """Write passphrase to a 0600 tempfile. Caller must delete it in finally."""
     fd, tmp = tempfile.mkstemp()
     p = pathlib.Path(tmp)
     try:
@@ -426,9 +426,9 @@ def _write_tmp_passphrase(pw: str) -> pathlib.Path:
 
 def with_passphrase_file(folder: pathlib.Path, need_confirm: bool = False):
     """
-    Context manager: kembalikan path tempfile passphrase.
-    Baca dari passphrase.txt jika ada, atau tanya via getpass.
-    Hapus tempfile di finally.
+    Context manager: return the path to a tempfile containing the passphrase.
+    Reads from passphrase.txt if present, otherwise prompts via getpass.
+    Deletes the tempfile in finally.
     """
     class _Ctx:
         def __enter__(self_):
@@ -446,7 +446,7 @@ def with_passphrase_file(folder: pathlib.Path, need_confirm: bool = False):
 
 
 # ---------------------------------------------------------------------------
-# Parse output `z0-wallet address`
+# Parse output of `z0-wallet address`
 # ---------------------------------------------------------------------------
 
 _LONG_ADDR_RE  = re.compile(r'\b(z01[a-z0-9]{59,})\b')
@@ -454,20 +454,20 @@ _SHORT_ADDR_RE = re.compile(r'\b(z01[a-z0-9]{59,70})\b')
 
 def parse_address_output(text: str) -> tuple[str, str]:
     """
-    Parse output `z0-wallet address --network main`.
-    Kembalikan (long_address, short_address). Kosong jika tidak ditemukan.
+    Parse output of `z0-wallet address --network main`.
+    Return (long_address, short_address). Empty string if not found.
 
-    Format output yang diharapkan (dari --help dan contoh nyata):
+    Expected output format (from --help and real examples):
         address (N characters): z01...
         short address (N characters): z01...
-    atau hanya satu baris alamat.
+    or just a single address line.
     """
     long_addr  = ""
     short_addr = ""
 
     for line in text.splitlines():
         line_l = line.lower()
-        # Cari semua token yang terlihat seperti alamat z01...
+        # Find all tokens that look like a z01... address
         matches = _LONG_ADDR_RE.findall(line)
         if not matches:
             continue
@@ -491,18 +491,18 @@ def parse_address_output(text: str) -> tuple[str, str]:
 
 def cmd_create(args: argparse.Namespace) -> None:
     """
-    Buat wallet baru.
-    - Nama folder auto: wallet-1, wallet-2, ...
-    - Binary z0-wallet + pa2-prover di-ensure dulu.
-    - Seed 24 kata tampil di TTY user, TIDAK di-capture script.
-    - Setelah sukses: jalankan `address` offline, tulis info.json, tawarkan config.toml.
+    Create a new wallet.
+    - Auto folder name: wallet-1, wallet-2, ...
+    - Ensures z0-wallet + pa2-prover binaries are present first.
+    - 24-word seed is shown on the user's TTY, NOT captured by this script.
+    - After success: run `address` offline, write info.json, offer to update config.toml.
     """
-    # 1. Tentukan nama dan folder
+    # 1. Determine name and folder
     name   = args.name if args.name else next_wallet_name()
     folder = wallet_folder(name)
     if folder.exists():
         raise SystemExit(
-            f"Folder '{folder}' sudah ada. Gunakan --name untuk nama lain."
+            f"Folder '{folder}' already exists. Use --name to choose a different name."
         )
     folder.mkdir(parents=True)
 
@@ -510,15 +510,15 @@ def cmd_create(args: argparse.Namespace) -> None:
     backup_file   = folder / "backup.json"
     recovery_file = folder / "recovery.key"
 
-    # 2. Pastikan binary
+    # 2. Ensure binaries
     ensure_binaries()
 
-    # 3. Peringatan seed (ringkas)
+    # 3. Seed warning (brief)
     print()
     print("┌──────────────────────────────────────────────────────┐")
-    print("│  ⚠  24 KATA PEMULIHAN akan ditampilkan SEKALI saja.  │")
-    print("│  Tulis di kertas sekarang. Jangan foto / simpan      │")
-    print("│  di cloud / kirim ke siapapun termasuk AI.           │")
+    print("│  ⚠  24 RECOVERY WORDS will be shown ONCE only.      │")
+    print("│  Write them on paper now. Do not photograph / store  │")
+    print("│  in the cloud / share with anyone including AI.      │")
     print("└──────────────────────────────────────────────────────┘")
     print()
 
@@ -528,19 +528,19 @@ def cmd_create(args: argparse.Namespace) -> None:
         pf = _passphrase_file_path(folder)
         pf.write_text(pw, encoding="utf-8")
         set_600(pf)
-        print(f"  Passphrase acak disimpan ke: {pf}")
-        print("  ⚠  Siapa pun yang punya file ini bisa buka wallet.")
-        print("     Jangan di-commit atau sync ke cloud.")
+        print(f"  Random passphrase saved to: {pf}")
+        print("  ⚠  Anyone who has this file can open the wallet.")
+        print("     Do not commit or sync to the cloud.")
         print()
     else:
         pw = ask_passphrase(confirm=True)
 
-    # 5. Jalankan create — TANPA capture stdio (seed tampil di terminal user)
+    # 5. Run create — WITHOUT capturing stdio (seed appears in the user's terminal)
     tmp_pw: Optional[pathlib.Path] = None
     result = None
     try:
         tmp_pw = _write_tmp_passphrase(pw)
-        pw     = ""   # hapus dari memori
+        pw     = ""   # clear from memory
 
         cmd = [
             str(wallet_exe()),
@@ -551,9 +551,9 @@ def cmd_create(args: argparse.Namespace) -> None:
             "--backup-out",      str(backup_file),
             "--recovery-key-out", str(recovery_file),
         ]
-        print(f"Membuat wallet '{name}'...")
+        print(f"Creating wallet '{name}'...")
         print()
-        # subprocess.run TANPA stdout=/stderr=/stdin=/capture_output
+        # subprocess.run WITHOUT stdout=/stderr=/stdin=/capture_output
         result = subprocess.run(cmd)
 
     finally:
@@ -561,25 +561,25 @@ def cmd_create(args: argparse.Namespace) -> None:
             tmp_pw.unlink(missing_ok=True)
 
     if result is None or result.returncode != 0:
-        # Bersihkan folder kosong
+        # Clean up empty folder
         shutil.rmtree(folder, ignore_errors=True)
         raise SystemExit(
-            f"\n✗ z0-wallet create keluar dengan kode "
+            f"\n✗ z0-wallet create exited with code "
             f"{result.returncode if result else '?'}.\n"
-            f"  Pastikan pa2-prover ada di {BIN_DIR}/."
+            f"  Make sure pa2-prover is in {BIN_DIR}/."
         )
 
-    # Set izin
+    # Set permissions
     for f in [wallet_file, backup_file, recovery_file]:
         if f.exists():
             set_600(f)
 
-    # 6. Ambil alamat (offline, menggunakan pa2-prover di sebelah wallet)
+    # 6. Retrieve address (offline, using pa2-prover next to wallet)
     print()
-    print("Mengambil alamat wallet...")
+    print("Retrieving wallet address...")
     long_addr, short_addr = _get_address_offline(folder)
 
-    # 7. Tulis info.json (TANPA seed/passphrase)
+    # 7. Write info.json (WITHOUT seed/passphrase)
     info: dict = {
         "name":          name,
         "network":       "z0-main",
@@ -593,50 +593,50 @@ def cmd_create(args: argparse.Namespace) -> None:
     }
     write_info(folder, info)
 
-    # 8. Tampilkan hasil
+    # 8. Display result
     print()
     print("╔═══════════════════════════════════════════════════════╗")
-    print("║           ✓ Wallet berhasil dibuat!                  ║")
+    print("║           ✓ Wallet created successfully!             ║")
     print("╚═══════════════════════════════════════════════════════╝")
     print(f"  Folder       : {folder}/")
     print(f"  Wallet file  : {wallet_file}")
     if long_addr:
         disp = long_addr[:60] + "..." if len(long_addr) > 63 else long_addr
         print(f"  Long address : {disp}")
-        print(f"               ({len(long_addr)} karakter)")
+        print(f"               ({len(long_addr)} characters)")
     if short_addr:
         print(f"  Short address: {short_addr}")
     print()
 
-    # 9. Tawarkan simpan ke config.toml
+    # 9. Offer to save to config.toml
     save_addr = long_addr or short_addr
     if save_addr:
         ok, _ = validate_address(save_addr)
         if ok:
-            ans = input("Pakai alamat ini untuk mining (simpan ke config.toml)? [Y/n]: ").strip().lower()
+            ans = input("Use this address for mining (save to config.toml)? [Y/n]: ").strip().lower()
             if ans in ("", "y", "ya", "yes"):
                 set_config_address(save_addr)
-                print("  ✓ Siap mining. Jalankan: cargo run --release")
+                print("  ✓ Ready to mine. Run: cargo run --release")
     else:
-        print("  ⚠  Alamat belum bisa diambil otomatis.")
-        print(f"     Jalankan: python wallet.py address --wallet-name {name}")
+        print("  ⚠  Address could not be retrieved automatically.")
+        print(f"     Run: python wallet.py address --wallet-name {name}")
 
-    # 10. Peringatan akhir
+    # 10. Final warning
     print()
-    print("⚠  Peringatan keamanan:")
-    print(f"   • Pindahkan {recovery_file.name} ke tempat TERPISAH dari {backup_file.name}.")
-    print("   • Keduanya bersama = kendali penuh atas wallet.")
-    print("   • 24 kata yang tadi tampil — tulis di kertas, simpan aman.")
+    print("⚠  Security warning:")
+    print(f"   • Move {recovery_file.name} to a location SEPARATE from {backup_file.name}.")
+    print("   • Both together = full control over the wallet.")
+    print("   • The 24 words shown earlier — write them on paper and store safely.")
 
-    # 11. --save-seed (opsional, hanya jika eksplisit diminta)
+    # 11. --save-seed (optional, only if explicitly requested)
     if getattr(args, "save_seed", False):
         _save_seed(folder)
 
 
 def _get_address_offline(folder: pathlib.Path) -> tuple[str, str]:
     """
-    Jalankan `z0-wallet address --network main` (offline, butuh pa2-prover).
-    Kembalikan (long_addr, short_addr). Kosong jika gagal.
+    Run `z0-wallet address --network main` (offline, requires pa2-prover).
+    Return (long_addr, short_addr). Empty strings on failure.
     """
     with with_passphrase_file(folder) as tmp_pw:
         cmd = [
@@ -655,11 +655,11 @@ def _get_address_offline(folder: pathlib.Path) -> tuple[str, str]:
                 timeout=120,
             )
         except subprocess.TimeoutExpired:
-            print("  ⚠  Timeout saat mengambil alamat.")
+            print("  ⚠  Timed out while retrieving address.")
             return "", ""
 
     if result.returncode != 0:
-        print("  ⚠  z0-wallet address gagal:")
+        print("  ⚠  z0-wallet address failed:")
         print(f"     {result.stderr.strip()[:300]}")
         return "", ""
 
@@ -668,19 +668,19 @@ def _get_address_offline(folder: pathlib.Path) -> tuple[str, str]:
 
 def _save_seed(folder: pathlib.Path) -> None:
     """
-    --save-seed: jalankan show-phrase, simpan ke seed.txt izin 0600.
-    Default MATI — hanya jika user eksplisit pass flag ini.
+    --save-seed: run show-phrase, save to seed.txt with permission 0600.
+    Off by default — only if the user explicitly passes this flag.
     """
     name = folder.name
     print()
     print("╔══════════════════════════════════════════════════════════╗")
-    print("║  ⚠  --save-seed: seed akan ditulis ke seed.txt          ║")
-    print("║  Siapa pun yang punya file ini bisa mengambil semua dana.║")
-    print("║  Jangan di-commit, jangan sync cloud.                    ║")
+    print("║  ⚠  --save-seed: seed will be written to seed.txt       ║")
+    print("║  Anyone who has this file can take all funds.            ║")
+    print("║  Do not commit or sync to the cloud.                     ║")
     print("╚══════════════════════════════════════════════════════════╝")
-    confirm = input(f"Ketik nama wallet '{name}' untuk konfirmasi: ").strip()
+    confirm = input(f"Type wallet name '{name}' to confirm: ").strip()
     if confirm != name:
-        print("  Dibatalkan.")
+        print("  Cancelled.")
         return
 
     with with_passphrase_file(folder) as tmp_pw:
@@ -697,14 +697,14 @@ def _save_seed(folder: pathlib.Path) -> None:
         )
 
     if result.returncode != 0:
-        print(f"  ✗ show-phrase gagal: {result.stderr.strip()[:200]}")
+        print(f"  ✗ show-phrase failed: {result.stderr.strip()[:200]}")
         return
 
     seed_file = folder / "seed.txt"
     seed_file.write_text(result.stdout, encoding="utf-8")
     set_600(seed_file)
-    print(f"  Seed disimpan ke {seed_file} (izin 0600).")
-    print("  ⚠  Jangan pernah commit atau upload file ini!")
+    print(f"  Seed saved to {seed_file} (permission 0600).")
+    print("  ⚠  Never commit or upload this file!")
 
 
 # ---------------------------------------------------------------------------
@@ -714,26 +714,26 @@ def _save_seed(folder: pathlib.Path) -> None:
 def cmd_list(_args: argparse.Namespace) -> None:
     names = all_wallet_names()
 
-    # Migrasi aman: abaikan wallets.json lama jika ada
+    # Safe migration: ignore old wallets.json if present
     old_index = pathlib.Path("wallets.json")
     if old_index.exists() and not names:
-        print("ℹ  wallets.json lama ditemukan tapi folder wallet/ kosong.")
-        print("   Jalankan 'python wallet.py create' untuk membuat wallet baru.")
+        print("ℹ  Old wallets.json found but wallet/ folder is empty.")
+        print("   Run 'python wallet.py create' to create a new wallet.")
         return
 
     print()
     print("┌────────────────────────────────────────────────────────────────┐")
-    print("│                     Daftar Wallet Z0                          │")
+    print("│                     Z0 Wallet List                            │")
     print("└────────────────────────────────────────────────────────────────┘")
     if not names:
-        print("  (belum ada wallet — jalankan: python wallet.py create)")
+        print("  (no wallets yet — run: python wallet.py create)")
         return
     print()
     for n in names:
         info   = load_info(wallet_folder(n))
         short  = info.get("address_short", "")
         long_a = info.get("address_long",  "")
-        addr   = short or (long_a[:30] + "..." if long_a else "(belum ada alamat)")
+        addr   = short or (long_a[:30] + "..." if long_a else "(no address yet)")
         date   = info.get("created_at", "")
         print(f"  {n:<12}  {addr:<35}  {date}")
     print()
@@ -752,16 +752,16 @@ def cmd_address(args: argparse.Namespace) -> None:
     name   = resolve_wallet_name(getattr(args, "wallet_name", None))
     folder = wallet_folder(name)
 
-    print(f"\nMengambil alamat untuk '{name}'...")
+    print(f"\nRetrieving address for '{name}'...")
     long_addr, short_addr = _get_address_offline(folder)
 
     if not long_addr and not short_addr:
         raise SystemExit(
-            "Gagal mengambil alamat.\n"
-            "Pastikan pa2-prover ada di bin/ dan passphrase benar."
+            "Failed to retrieve address.\n"
+            "Make sure pa2-prover is in bin/ and the passphrase is correct."
         )
 
-    # Perbarui info.json
+    # Update info.json
     info = load_info(folder)
     if long_addr:
         info["address_long"]  = long_addr
@@ -772,7 +772,7 @@ def cmd_address(args: argparse.Namespace) -> None:
     print()
     if long_addr:
         print(f"Long address  : {long_addr[:60]}{'...' if len(long_addr)>60 else ''}")
-        print(f"              ({len(long_addr)} karakter)")
+        print(f"              ({len(long_addr)} characters)")
     if short_addr:
         print(f"Short address : {short_addr}")
     print()
@@ -780,7 +780,7 @@ def cmd_address(args: argparse.Namespace) -> None:
     save_addr = long_addr or short_addr
     ok, _ = validate_address(save_addr) if save_addr else (False, "")
     if ok:
-        ans = input("Simpan ke config.toml? [Y/n]: ").strip().lower()
+        ans = input("Save to config.toml? [Y/n]: ").strip().lower()
         if ans in ("", "y", "ya", "yes"):
             set_config_address(save_addr)
 
@@ -788,11 +788,11 @@ def cmd_address(args: argparse.Namespace) -> None:
 def _address_set(addr: str) -> None:
     ok, err = validate_address(addr)
     if not ok:
-        raise SystemExit(f"✗ Alamat tidak valid: {err}")
-    print(f"\nAlamat: {addr[:60]}{'...' if len(addr)>60 else ''}")
-    ans = input("Simpan ke config.toml? [Y/n]: ").strip().lower()
+        raise SystemExit(f"✗ Invalid address: {err}")
+    print(f"\nAddress: {addr[:60]}{'...' if len(addr)>60 else ''}")
+    ans = input("Save to config.toml? [Y/n]: ").strip().lower()
     if ans not in ("", "y", "ya", "yes"):
-        raise SystemExit("Dibatalkan.")
+        raise SystemExit("Cancelled.")
     set_config_address(addr)
 
 
@@ -806,11 +806,11 @@ def cmd_backup(args: argparse.Namespace) -> None:
 
     default_backup  = str(folder / "backup-new.json")
     default_key     = str(folder / "recovery-new.key")
-    backup_out = input(f"Lokasi file backup [{default_backup}]: ").strip() or default_backup
-    key_out    = input(f"Lokasi recovery key [{default_key}]: ").strip() or default_key
+    backup_out = input(f"Backup file location [{default_backup}]: ").strip() or default_backup
+    key_out    = input(f"Recovery key location [{default_key}]: ").strip() or default_key
 
     if pathlib.Path(backup_out).resolve() == pathlib.Path(key_out).resolve():
-        raise SystemExit("✗ Backup file dan recovery key harus di lokasi berbeda.")
+        raise SystemExit("✗ Backup file and recovery key must be in different locations.")
 
     with with_passphrase_file(folder) as tmp_pw:
         result = subprocess.run([
@@ -823,16 +823,16 @@ def cmd_backup(args: argparse.Namespace) -> None:
         ])
 
     if result.returncode != 0:
-        raise SystemExit(f"✗ z0-wallet backup keluar dengan kode {result.returncode}.")
+        raise SystemExit(f"✗ z0-wallet backup exited with code {result.returncode}.")
 
     for p in [pathlib.Path(backup_out), pathlib.Path(key_out)]:
         if p.exists():
             set_600(p)
 
-    print(f"\n✓ Backup selesai.")
+    print(f"\n✓ Backup complete.")
     print(f"  Backup      : {backup_out}")
     print(f"  Recovery key: {key_out}")
-    print("  ⚠  Simpan di dua lokasi TERPISAH.")
+    print("  ⚠  Store them in two SEPARATE locations.")
 
 
 # ---------------------------------------------------------------------------
@@ -845,12 +845,12 @@ def cmd_view_key(args: argparse.Namespace) -> None:
     full   = getattr(args, "full", False)
 
     default_out = str(folder / "view-key.json")
-    out_path = input(f"Lokasi file view key [{default_out}]: ").strip() or default_out
+    out_path = input(f"View key file location [{default_out}]: ").strip() or default_out
 
-    print("\n⚠  View key adalah RAHASIA. Jaga kerahasiaannya.")
-    ans = input("Lanjutkan? [y/N]: ").strip().lower()
+    print("\n⚠  The view key is SECRET. Keep it confidential.")
+    ans = input("Continue? [y/N]: ").strip().lower()
     if ans not in ("y", "ya", "yes"):
-        raise SystemExit("Dibatalkan.")
+        raise SystemExit("Cancelled.")
 
     cmd = [
         str(wallet_exe()),
@@ -865,7 +865,7 @@ def cmd_view_key(args: argparse.Namespace) -> None:
         result = subprocess.run(cmd)
 
     if result.returncode != 0:
-        raise SystemExit(f"✗ export-view-key keluar dengan kode {result.returncode}.")
+        raise SystemExit(f"✗ export-view-key exited with code {result.returncode}.")
 
     out = pathlib.Path(out_path)
     if out.exists():
@@ -884,11 +884,11 @@ def cmd_check(args: argparse.Namespace) -> None:
     print("\n── z0-mine Wallet Check ──────────────────────────────")
     print()
 
-    # Binary
+    # Binaries
     _ck("z0-wallet",   wallet_exe().exists(), str(wallet_exe()),  errors,
-        f"tidak ada — jalankan 'python wallet.py create'")
+        f"not found — run 'python wallet.py create'")
     _ck("pa2-prover",  prover_exe().exists(), str(prover_exe()),  errors,
-        f"tidak ada — akan diunduh otomatis saat create")
+        f"not found — will be downloaded automatically on create")
 
     # Binary version
     if wallet_exe().exists():
@@ -898,16 +898,16 @@ def cmd_check(args: argparse.Namespace) -> None:
                 capture_output=True, text=True, timeout=10,
             )
             ver = (out.stdout + out.stderr).strip()
-            _ck("Versi z0-wallet", True, ver, [], "")
+            _ck("z0-wallet version", True, ver, [], "")
         except Exception as e:
-            warnings.append(f"Tidak bisa cek versi z0-wallet: {e}")
+            warnings.append(f"Cannot check z0-wallet version: {e}")
 
     # Wallets
     names = all_wallet_names()
-    _ck("Folder wallet/", WALLET_DIR.exists(), str(WALLET_DIR), warnings,
-        "belum ada — jalankan 'python wallet.py create'")
+    _ck("wallet/ folder", WALLET_DIR.exists(), str(WALLET_DIR), warnings,
+        "not found — run 'python wallet.py create'")
 
-    # Wallet yang diminta
+    # Requested wallet
     name_arg = getattr(args, "wallet_name", None)
     if names:
         try:
@@ -916,35 +916,35 @@ def cmd_check(args: argparse.Namespace) -> None:
             info   = load_info(folder)
             wf     = folder / "wallet.json"
             _ck(f"wallet.json ({name})", wf.exists(), str(wf), errors,
-                "tidak ditemukan")
-            # Izin Linux
+                "not found")
+            # Linux permissions
             if wf.exists() and platform.system() != "Windows":
                 mode = oct(wf.stat().st_mode)[-3:]
-                _ck(f"Izin {name}/wallet.json", mode == "600", mode, warnings,
-                    f"izin {mode}, seharusnya 600")
-            # Alamat di info.json
+                _ck(f"Permission {name}/wallet.json", mode == "600", mode, warnings,
+                    f"permission {mode}, should be 600")
+            # Address in info.json
             addr = info.get("address_long") or info.get("address_short", "")
             if addr:
                 ok, err = validate_address(addr)
-                _ck("Alamat di info.json", ok,
-                    f"{addr[:30]}... ({len(addr)} kar)", errors if not ok else [], err)
+                _ck("Address in info.json", ok,
+                    f"{addr[:30]}... ({len(addr)} chars)", errors if not ok else [], err)
             else:
-                warnings.append("Alamat belum ada di info.json — jalankan 'address'")
+                warnings.append("No address in info.json — run 'address'")
         except SystemExit:
             pass
 
     # config.toml
     _ck("config.toml",  CONFIG_TOML.exists(), str(CONFIG_TOML), warnings,
-        "belum ada — jalankan 'cargo run --release'")
+        "not found — run 'cargo run --release'")
     if CONFIG_TOML.exists():
         addr = get_config_address()
         if addr:
             ok, err = validate_address(addr)
-            _ck("Alamat di config.toml", ok,
-                f"{addr[:30]}{'...' if len(addr)>30 else ''}  ({len(addr)} kar)",
+            _ck("Address in config.toml", ok,
+                f"{addr[:30]}{'...' if len(addr)>30 else ''}  ({len(addr)} chars)",
                 errors if not ok else [], err)
         else:
-            warnings.append("Kunci 'address' tidak ada di config.toml")
+            warnings.append("Key 'address' not found in config.toml")
 
     print()
     for e in errors:
@@ -952,7 +952,7 @@ def cmd_check(args: argparse.Namespace) -> None:
     for w in warnings:
         print(f"  ⚠  {w}")
     if not errors and not warnings:
-        print("  ✓ Semua pengecekan lulus.")
+        print("  ✓ All checks passed.")
     print()
 
 
@@ -969,17 +969,17 @@ def _ck(label: str, ok: bool, value: str, issues: list, msg: str) -> None:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="wallet.py",
-        description="Pembungkus z0-wallet resmi untuk z0-mine.",
+        description="Official z0-wallet wrapper for z0-mine.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
-Contoh:
+Examples:
   python wallet.py create
-  python wallet.py create --name mining-utama --auto-passphrase
+  python wallet.py create --name main-mining --auto-passphrase
   python wallet.py create --save-seed
   python wallet.py list
   python wallet.py address
   python wallet.py address --wallet-name 1
-  python wallet.py address --set z01ALAMAT...
+  python wallet.py address --set z01ADDRESS...
   python wallet.py backup
   python wallet.py check
 """,
@@ -988,22 +988,22 @@ Contoh:
     sub = p.add_subparsers(dest="command", metavar="COMMAND")
 
     # create
-    cr = sub.add_parser("create", help="Buat wallet baru (auto-nama)")
-    cr.add_argument("--name", default="", help="Nama folder wallet (default: wallet-N)")
+    cr = sub.add_parser("create", help="Create a new wallet (auto-named)")
+    cr.add_argument("--name", default="", help="Wallet folder name (default: wallet-N)")
     cr.add_argument("--auto-passphrase", action="store_true",
-                    help="Generate passphrase acak, simpan ke passphrase.txt (0600)")
+                    help="Generate a random passphrase, save to passphrase.txt (0600)")
     cr.add_argument("--save-seed", action="store_true",
-                    help="Simpan seed ke seed.txt (0600) setelah create — RISIKO TINGGI")
+                    help="Save seed to seed.txt (0600) after create — HIGH RISK")
 
     # list
-    sub.add_parser("list", help="Tampilkan semua wallet")
+    sub.add_parser("list", help="Show all wallets")
 
     # address
-    ad = sub.add_parser("address", help="Ambil/set alamat payout")
+    ad = sub.add_parser("address", help="Retrieve/set payout address")
     ad.add_argument("--wallet-name", metavar="N",
-                    help="Nama atau nomor wallet (default: satu-satunya / terbaru)")
+                    help="Wallet name or number (default: the only one / latest)")
     ad.add_argument("--set", dest="set_addr", metavar="ADDR",
-                    help="Set alamat langsung tanpa query binary")
+                    help="Set address directly without querying the binary")
 
     # backup
     bk = sub.add_parser("backup", help="Backup wallet + recovery key")
@@ -1013,10 +1013,10 @@ Contoh:
     vk = sub.add_parser("view-key", help="Export view key")
     vk.add_argument("--wallet-name", metavar="N")
     vk.add_argument("--full", action="store_true",
-                    help="Full view key (juga melihat pengeluaran)")
+                    help="Full view key (also sees outgoing transactions)")
 
     # check
-    ck = sub.add_parser("check", help="Cek binary, wallet, alamat, config")
+    ck = sub.add_parser("check", help="Check binaries, wallet, address, config")
     ck.add_argument("--wallet-name", metavar="N")
 
     return p

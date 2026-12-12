@@ -1,7 +1,7 @@
 //! Read-only Official Pool API client (https://pool.z0.network/docs).
-//! Skema field ditoleransi terhadap field tambahan & nama alternatif.
-//! UNVERIFIED: respons live pool mengembalikan HTTP 403 dari lingkungan audit
-//! (2026-12-12); parser ditulis toleran dan kegagalan ditampilkan apa adanya.
+//! Field schema is tolerant of additional fields & alternative names.
+//! UNVERIFIED: live pool responses return HTTP 403 from the audit environment
+//! (2026-12-12); parser is written tolerantly and failures are displayed as-is.
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use std::sync::Arc;
@@ -52,7 +52,7 @@ impl PoolApi {
             .timeout(Duration::from_secs(15))
             .send()
             .await
-            .with_context(|| format!("Pool API tidak terjangkau: {}", path))?;
+            .with_context(|| format!("Pool API unreachable: {}", path))?;
         let status = resp.status();
         if status.as_u16() == 429 {
             let retry = resp
@@ -70,7 +70,7 @@ impl PoolApi {
             bail!("Pool API HTTP {} path={}", status.as_u16(), path);
         }
         let text = resp.text().await?;
-        serde_json::from_str(&text).with_context(|| format!("JSON pool tidak valid path={}", path))
+        serde_json::from_str(&text).with_context(|| format!("Invalid pool JSON path={}", path))
     }
 
     pub async fn health(&self) -> Result<Value> {
@@ -161,7 +161,7 @@ pub fn parse_miner(worker_id: &str, v: &Value) -> MinerSnapshot {
     }
 }
 
-/// Task polling konservatif (default 30 dtk). Worker ID dibaca dari stats miner.
+/// Conservative polling task (default 30 s). Worker ID is read from miner stats.
 pub async fn poll_loop(
     api: Arc<PoolApi>,
     worker: Arc<Mutex<Option<String>>>,

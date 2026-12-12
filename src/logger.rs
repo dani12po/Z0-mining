@@ -6,9 +6,9 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 use tracing::warn;
 
-/// Ukuran file log maksimal sebelum dirotasi (10 MB)
+/// Maximum log file size before rotation (10 MB)
 const MAX_LOG_BYTES: u64 = 10 * 1024 * 1024;
-/// Jumlah file log lama yang disimpan
+/// Number of old log files to keep
 const MAX_LOG_FILES: u32 = 5;
 
 pub struct Logger {
@@ -30,7 +30,7 @@ pub fn redact(line: &str) -> String {
                 &trimmed[trimmed.len() - 4..]
             ));
         } else if trimmed.starts_with("z0w") && trimmed.len() > 20 {
-            // worker id publik di pool, tetap tampilkan hanya prefix agar tidak noise
+            // worker id is public on the pool; still show only prefix to reduce noise
             out.push_str(trimmed);
         } else {
             out.push_str(trimmed);
@@ -56,12 +56,12 @@ impl Logger {
         }
     }
 
-    /// Pastikan direktori log ada.
+    /// Ensure the log directory exists.
     pub async fn init(&self) -> Result<()> {
         if let Some(parent) = self.path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
-        // Baca ukuran file log yang ada
+        // Read the size of the existing log file
         let size = tokio::fs::metadata(&self.path)
             .await
             .map(|m| m.len())
@@ -79,8 +79,8 @@ impl Logger {
         }
     }
 
-    /// Tulis satu baris dengan single-writer lock (rotasi+append atomik terhadap writer lain),
-    /// dan redaksi payout address panjang agar tidak bocor ke log debug.
+    /// Write one line with a single-writer lock (rotation+append atomic against other writers),
+    /// and redact long payout addresses so they do not leak into debug logs.
     pub async fn write(&self, line: &str) {
         let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S");
         let entry = format!("[{}] {}\n", timestamp, redact(line));
@@ -91,7 +91,7 @@ impl Logger {
             inner.written = 0;
         }
         if let Err(e) = self.append(&entry).await {
-            warn!("Gagal menulis log: {}", e);
+            warn!("Failed to write log: {}", e);
         } else {
             inner.written += bytes;
         }
@@ -115,12 +115,12 @@ impl Logger {
                 let _ = tokio::fs::rename(&from, &to).await;
             }
         }
-        // Rename log aktif → .1
+        // Rename active log → .1
         let backup = numbered_path(&self.path, 1);
         let _ = tokio::fs::rename(&self.path, &backup).await;
     }
 
-    /// Baca N baris terakhir dari log aktif.
+    /// Read the last N lines from the active log.
     pub async fn tail(&self, n: usize) -> Vec<String> {
         match tokio::fs::read_to_string(&self.path).await {
             Ok(content) => content
@@ -156,14 +156,14 @@ mod tests {
         let logger = Logger::new(&path);
         logger.init().await.unwrap();
 
-        logger.write("baris satu").await;
-        logger.write("baris dua").await;
-        logger.write("baris tiga").await;
+        logger.write("line one").await;
+        logger.write("line two").await;
+        logger.write("line three").await;
 
         let lines = logger.tail(2).await;
         assert_eq!(lines.len(), 2);
-        assert!(lines[0].contains("baris dua"));
-        assert!(lines[1].contains("baris tiga"));
+        assert!(lines[0].contains("line two"));
+        assert!(lines[1].contains("line three"));
     }
 
     #[tokio::test]
