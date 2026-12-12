@@ -1,0 +1,51 @@
+# Rust build artifacts
+/target/
+
+# Config pengguna (berisi alamat payout)
+config.toml
+config.toml.bak
+
+# Biner miner yang diunduh
+/bin/
+
+# Log mining
+/logs/
+
+# Lock file runtime
+z0-mine.lock
+
+# Arsip sementara saat download
+*.zip
+*.tar.gz
+
+# ── Wallet data (NEVER commit wallet files) ─────────────────────────────────
+# wallet-N/ subdirectories contain encrypted wallets, keys, and backups
+wallet/wallet-*/
+
+# Sensitive wallet files anywhere in the tree
+wallet.json
+wallet-*.json
+wallets.json
+*.backup.json
+*.recovery
+*.recovery.key
+*.view-key.json
+passphrase.txt
+seed.txt
+
+# Root-level wallet.py is replaced by wallet/wallet.py — ignore the old copy
+/wallet.py
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Test scripts (local dev only)
+test_wallet.py
+
+# IDE
+.vscode/
+.idea/
+*.swp
